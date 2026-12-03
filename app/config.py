@@ -16,7 +16,26 @@ class Settings:
     # Optional at boot — only needed when the daily job actually runs.
     APIFY_API_TOKEN: str | None = os.environ.get("APIFY_API_TOKEN")
 
-    GEMINI_MODELS: list[str] = ["gemini-3.8-flash", "gemini-2.5-flash"]
+    # Model chain, verified against real availability.
+    # 3.8 is best quality; 3.5-flash-lite is what actually rescued the test.
+    # 2.5-flash retires Oct 20 2026 — emergency backup only.
+    GEMINI_MODELS: list[str] = [
+        "gemini-3.8-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash",
+    ]
+
+    # Etsy filter — approved by operator.
+    MIN_SHOP_SALES: int = 50
+    MAX_SHOP_SALES: int = 10_000
+    MIN_LISTINGS: int = 5
+    MAX_LISTINGS: int = 200
+
+    # Niches we search (Etsy category keywords).
+    NICHES: list[str] = ["home decor", "jewelry", "art print"]
+
+    # Cards to push per day.
+    DAILY_CARD_TARGET: int = 10
 
 
 settings = Settings()
