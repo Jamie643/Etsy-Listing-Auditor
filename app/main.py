@@ -1,15 +1,23 @@
-"""Placeholder entrypoint. Replaced in Batch 5 with the real webhook mount."""
+"""FastAPI entrypoint. Webhook + internal job trigger."""
 
 import logging
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, HTTPException
+from aiogram import Bot, Dispatcher
+from aiogram.types import Update
 
 from app.config import settings
+from app.bot.handlers import router as bot_router
+from app.core.daily_job import run_daily_job
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger(__name__)
 
 app = FastAPI(title="Etsy Listing Auditor")
+
+bot = Bot(token=settings.TELEGRAM_BOT_TOKEN)
+dp = Dispatcher()
+dp.include_router(bot_router)
 
 
 @app.get("/")
@@ -32,4 +40,30 @@ def whoami():
         "has_gemini_key": bool(settings.GEMINI_API_KEY),
         "has_telegram_token": bool(settings.TELEGRAM_BOT_TOKEN),
         "has_apify_token": bool(settings.APIFY_API_TOKEN),
+        "niches": settings.NICHES,
+        "daily_target": settings.DAILY_CARD_TARGET,
     }
+
+
+@app.post("/internal/run-daily")
+async def trigger_daily_job():
+    """Manual trigger for the daily pipeline. Used for testing before cron is wired."""
+    try:
+        summary = run_daily_job()
+        return {"ok": True, "summary": summary}
+    except Exception as e:
+        log.exception("Manual daily job failed")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/webhook")
+async def telegram_webhook(request: Request):
+    """Telegram sends updates here."""
+    try:
+        update_data = await request.json()
+        update = Update.model_validate(update_data, context={"bot": bot})
+        await dp.feed_update(bot, update)
+        return {"ok": True}
+    except Exception as e:
+        log.exception("webhook failed")
+        raise HTTPException(status_code=500, detail=str(e))
