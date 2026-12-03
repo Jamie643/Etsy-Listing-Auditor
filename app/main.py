@@ -9,6 +9,7 @@ from aiogram.types import Update
 from app.config import settings
 from app.bot.handlers import router as bot_router
 from app.core.daily_job import run_daily_job
+from app.core.push import push_daily_cards
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger(__name__)
@@ -47,13 +48,21 @@ def whoami():
 
 @app.post("/internal/run-daily")
 async def trigger_daily_job():
-    """Manual trigger for the daily pipeline. Used for testing before cron is wired."""
+    """POST version — used by GitHub Actions cron."""
     try:
         summary = run_daily_job()
+        pushed = await push_daily_cards(bot)
+        summary["pushed"] = pushed
         return {"ok": True, "summary": summary}
     except Exception as e:
         log.exception("Manual daily job failed")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/internal/run-daily-test")
+async def trigger_daily_job_test():
+    """GET version — click this in your browser to test the pipeline."""
+    return await trigger_daily_job()
 
 
 @app.post("/webhook")
