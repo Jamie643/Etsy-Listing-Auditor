@@ -1,9 +1,15 @@
-"""Daily job: discover shops, pick underperformer listings, audit, queue."""
+"""Daily job: discover shops, pick underperformer listings, audit, queue.
+
+On success: summary saved to `jobs`, cards pushed by caller.
+On failure: bot sends a short alert to Telegram.
+"""
 
 from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
+
+from aiogram import Bot
 
 from app.config import settings
 from app.db.client import get_db
@@ -14,8 +20,17 @@ from app.core.gemini_audit import generate_audit, ListingInput
 log = logging.getLogger(__name__)
 
 
+async def _alert(bot: Bot | None, text: str) -> None:
+    """Best-effort Telegram alert. Never raises."""
+    if bot is None:
+        return
+    try:
+        await bot.send_message(chat_id=settings.TELEGRAM_USER_ID, text=text)
+    except Exception as e:
+        log.warning("Alert send failed: %s", e)
+
+
 def _shop_passes_filter(shop: EtsyShop) -> bool:
-    """Apply the approved sales band and listing count filter."""
     sales = shop.total_sales or 0
     listings = shop.listing_count or 0
     if sales < settings.MIN_SHOP_SALES or sales > settings.MAX_SHOP_SALES:
@@ -25,16 +40,18 @@ def _shop_passes_filter(shop: EtsyShop) -> bool:
     return True
 
 
-def run_daily_job() -> dict:
+async def run_daily_job(bot: Bot | None = None) -> dict:
     """Full pipeline. Returns a summary dict for logging."""
     db = get_db()
-    job_row = db.table("jobs").insert({"kind": "daily_push", "started_at": datetime.now(timezone.utc).isoformat()}).execute()
+    job_row = db.table("jobs").insert({
+        "kind": "daily_push",
+        "started_at": datetime.now(timezone.utc).isoformat(),
+    }).execute()
     job_id = job_row.data[0]["id"] if job_row.data else None
 
     summary = {"shops_found": 0, "listings_found": 0, "audits_made": 0, "errors": []}
 
     try:
-        # 1. Discover shops across all niches
         all_shops: list[EtsyShop] = []
         for niche in settings.NICHES:
             shops = discover_shops(niche, max_listings=100)
@@ -43,16 +60,14 @@ def run_daily_job() -> dict:
         summary["shops_found"] = len(all_shops)
         log.info("Discovered %d total shops across niches", len(all_shops))
 
-        # 2. Dedup against shops already in DB
         existing = db.table("shops").select("shop_name").execute()
         existing_names = {r["shop_name"] for r in existing.data} if existing.data else set()
 
         candidates = [s for s in all_shops if s.shop_name not in existing_names]
-        log.info("%d shops are new (not already seen)", len(candidates))
+        log.info("%d shops are new", len(candidates))
 
-        # 3. Enrich and filter
         qualified: list[EtsyShop] = []
-        for shop in candidates[:30]:  # cap enrichment calls per day
+        for shop in candidates[:30]:
             enriched = enrich_shop(shop)
             if _shop_passes_filter(enriched):
                 qualified.append(enriched)
@@ -61,13 +76,11 @@ def run_daily_job() -> dict:
 
         log.info("%d shops passed the filter", len(qualified))
 
-        # 4. For each qualified shop, pick one underperformer and audit
         for shop in qualified:
             if summary["audits_made"] >= settings.DAILY_CARD_TARGET:
                 break
 
             try:
-                # Save shop first (dedup gate)
                 shop_row = db.table("shops").insert({
                     "shop_name": shop.shop_name,
                     "shop_url": shop.shop_url,
@@ -83,15 +96,12 @@ def run_daily_job() -> dict:
                 summary["listings_found"] += len(listings)
 
                 if len(listings) < 3:
-                    log.info("%s has too few listings, skipping", shop.shop_name)
                     continue
 
                 pick = pick_underperformer(listings)
                 if not pick:
-                    log.info("No underperformer found for %s", shop.shop_name)
                     continue
 
-                # Save listing
                 listing_row = db.table("listings").insert({
                     "shop_id": shop_id,
                     "listing_id": pick.listing_id,
@@ -107,7 +117,6 @@ def run_daily_job() -> dict:
                 if not listing_uuid:
                     continue
 
-                # Generate audit
                 audit, model_used = generate_audit(
                     ListingInput(
                         shop=shop.shop_name,
@@ -118,7 +127,6 @@ def run_daily_job() -> dict:
                     sender="James Liberty",
                 )
 
-                # Save audit
                 db.table("audits").insert({
                     "listing_id": listing_uuid,
                     "diagnosis": audit.diagnosis,
@@ -137,7 +145,6 @@ def run_daily_job() -> dict:
                     "model": model_used,
                 }).execute()
 
-                # Mark listing as audited
                 db.table("listings").update({"status": "audited"}).eq("id", listing_uuid).execute()
 
                 summary["audits_made"] += 1
@@ -151,16 +158,20 @@ def run_daily_job() -> dict:
     except Exception as e:
         log.exception("Daily job failed")
         summary["errors"].append(str(e))
+        await _alert(bot, f"⚠️ Daily run failed: {str(e)[:400]}")
 
-    # Update job row
     if job_id:
         db.table("jobs").update({
             "finished_at": datetime.now(timezone.utc).isoformat(),
             "shops_found": summary["shops_found"],
             "listings_found": summary["listings_found"],
             "audits_made": summary["audits_made"],
-            "error": "; ".join(summary["errors"]) if summary["errors"] else None,
+            "error": "; ".join(summary["errors"])[:1000] if summary["errors"] else None,
         }).eq("id", job_id).execute()
+
+    # If zero audits and there were errors, tell the operator
+    if summary["audits_made"] == 0 and summary["errors"]:
+        await _alert(bot, f"⚠️ Daily run finished with 0 audits. Last error: {summary['errors'][-1][:400]}")
 
     log.info("Daily job complete: %s", summary)
     return summary
