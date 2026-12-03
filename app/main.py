@@ -48,9 +48,8 @@ def whoami():
 
 @app.post("/internal/run-daily")
 async def trigger_daily_job():
-    """POST version — used by GitHub Actions cron."""
     try:
-        summary = run_daily_job()
+        summary = await run_daily_job(bot=bot)
         pushed = await push_daily_cards(bot)
         summary["pushed"] = pushed
         return {"ok": True, "summary": summary}
@@ -61,13 +60,11 @@ async def trigger_daily_job():
 
 @app.get("/internal/run-daily-test")
 async def trigger_daily_job_test():
-    """GET version — click this in your browser to test the pipeline."""
     return await trigger_daily_job()
 
 
 @app.post("/webhook")
 async def telegram_webhook(request: Request):
-    """Telegram sends updates here."""
     try:
         update_data = await request.json()
         update = Update.model_validate(update_data, context={"bot": bot})
