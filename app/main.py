@@ -10,6 +10,7 @@ from app.config import settings
 from app.bot.handlers import router as bot_router
 from app.core.daily_job import run_daily_job
 from app.core.push import push_daily_cards
+from app.core.ingest import ingest_batch
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger(__name__)
@@ -61,6 +62,33 @@ async def trigger_daily_job():
 @app.get("/internal/run-daily-test")
 async def trigger_daily_job_test():
     return await trigger_daily_job()
+
+
+@app.post("/internal/ingest-candidates")
+async def ingest_candidates(request: Request):
+    """Receive candidate listings from the iPhone harvester.
+
+    Auth: header X-Ingest-Secret must match settings.INGEST_SECRET.
+    """
+    if not settings.INGEST_SECRET:
+        raise HTTPException(status_code=503, detail="INGEST_SECRET not configured on server")
+    if request.headers.get("X-Ingest-Secret") != settings.INGEST_SECRET:
+        raise HTTPException(status_code=401, detail="Invalid ingest secret")
+
+    try:
+        payload = await request.json()
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Invalid JSON: {e}")
+
+    if not isinstance(payload, dict) or "listings" not in payload:
+        raise HTTPException(status_code=400, detail="Payload must be {niche, listings:[...]}")
+
+    try:
+        counts = ingest_batch(payload)
+        return {"ok": True, "counts": counts}
+    except Exception as e:
+        log.exception("ingest failed")
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.post("/webhook")
