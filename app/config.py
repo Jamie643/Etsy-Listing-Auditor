@@ -16,15 +16,23 @@ class Settings:
     # Optional at boot — only needed when the daily job actually runs.
     APIFY_API_TOKEN: str | None = os.environ.get("APIFY_API_TOKEN")
 
-    # Model chain, verified against real availability.
-    # 3.8 is best quality; 3.5-flash-lite is what actually rescued the test.
-    # 2.5-flash retires Oct 20 2026 — emergency backup only.
+       # Model chain, cheap-first. flash-lite is the default; flash / 3.8 are
+    # escalation only. 2.5-flash retires Oct 20 2026 — keep as last resort.
     GEMINI_MODELS: list[str] = [
-        "gemini-3.8-flash",
-        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash-lite",
         "gemini-2.5-flash",
+        "gemini-3.8-flash",
     ]
 
+    # Image-gen model for the [🎨 Generate Mockup] button.
+    GEMINI_IMAGE_MODEL: str = "gemini-2.5-flash-image"
+
+    # Cost guardrails (read by gemini_audit.py + image_gen.py).
+    MAX_PHOTOS_PER_AUDIT: int = 2
+    MAX_OUTPUT_TOKENS: int = 950
+
+    # Opener dedupe threshold (Jaccard on token sets).
+    OPENER_JACCARD_THRESHOLD: float = 0.55
     # Etsy filter — approved by operator.
     MIN_SHOP_SALES: int = 50
     MAX_SHOP_SALES: int = 10_000
