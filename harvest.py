@@ -1,12 +1,15 @@
-"""Etsy harvester for a-Shell mini — parses HTML saved from Safari.
+"""Etsy harvester for a-Shell mini — reads harvest_input.txt created by iOS Shortcut.
 
-Workflow (once a week):
-  1. Open Safari on iPhone, go to https://www.etsy.com/search?q=home+decor
-     (also: jewelry, art+print). Scroll a bit so ~40-50 cards load.
-  2. Share -> Save to Files -> save into a-Shell mini's Documents folder as:
-        home_decor.html, jewelry.html, art_print.html
-     (a-Shell mini Documents folder is in the Files app under "a-Shell mini".)
-  3. Run: python harvest.py
+File format expected (written by Shortcut Source Tool):
+    ===NICHE: home decor===
+    <full HTML of https://www.etsy.com/search?q=home+decor>
+    ===NICHE: jewelry===
+    <full HTML of https://www.etsy.com/search?q=jewelry>
+    ===NICHE: art print===
+    <full HTML of https://www.etsy.com/search?q=art+print>
+
+Usage:
+    python harvest.py
 """
 
 import json
@@ -17,12 +20,9 @@ from html.parser import HTMLParser
 
 RENDER_URL = "https://etsy-listing-auditor.onrender.com/internal/ingest-candidates"
 INGEST_SECRET = "02659d610ef665c4cf3b322d08b5efda"
+INPUT_FILE = "harvest_input.txt"
 
-NICHE_FILES = [
-    ("home decor", "home_decor.html"),
-    ("jewelry",    "jewelry.html"),
-    ("art print",  "art_print.html"),
-]
+MARKER = re.compile(r"===NICHE:\s*(.+?)\s*===")
 
 
 class _Extractor(HTMLParser):
@@ -84,15 +84,9 @@ class _Extractor(HTMLParser):
             self._price_mode = False
 
 
-def parse_file(path):
-    if not os.path.exists(path):
-        print(f"    (missing {path})")
-        return []
-    with open(path, "r", encoding="utf-8", errors="ignore") as f:
-        html = f.read()
+def parse_html(html):
     ex = _Extractor()
     ex.feed(html)
-
     out = []
     seen = set()
     for l in ex.listings:
@@ -113,6 +107,16 @@ def parse_file(path):
     return out
 
 
+def split_bundle(text):
+    """Yield (niche, html) tuples from the marker-delimited bundle."""
+    matches = list(MARKER.finditer(text))
+    for i, m in enumerate(matches):
+        niche = m.group(1)
+        start = m.end()
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
+        yield niche, text[start:end]
+
+
 def post_batch(niche, listings):
     body = json.dumps({"niche": niche, "listings": listings}).encode("utf-8")
     req = urllib.request.Request(
@@ -126,11 +130,18 @@ def post_batch(niche, listings):
 
 
 def main():
-    print("Harvest starting (parsing saved Safari pages)...")
+    if not os.path.exists(INPUT_FILE):
+        print(f"Missing {INPUT_FILE}. Run the Shortcut first.")
+        return
+
+    with open(INPUT_FILE, "r", encoding="utf-8", errors="ignore") as f:
+        text = f.read()
+
+    print(f"Read {len(text)} chars from {INPUT_FILE}")
     total = 0
-    for niche, fname in NICHE_FILES:
-        print(f"  -> {niche} ({fname})", end=" ... ", flush=True)
-        listings = parse_file(fname)
+    for niche, html in split_bundle(text):
+        print(f"  -> {niche}: {len(html)} html chars", end=" ... ", flush=True)
+        listings = parse_html(html)
         print(f"{len(listings)} parsed")
         if not listings:
             continue
