@@ -45,5 +45,7 @@ class Settings:
     # Cards to push per day.
     DAILY_CARD_TARGET: int = 10
 
-
+    # ---- Queue-mode (iPhone harvest -> Render ingest) ----
+    LEAD_SOURCE: str = os.environ.get("LEAD_SOURCE", "queue")   # "queue" | "apify" | "etsy_api"
+    INGEST_SECRET: str | None = os.environ.get("INGEST_SECRET")  # required for /internal/ingest-candidates
 settings = Settings()
