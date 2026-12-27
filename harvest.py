@@ -1,47 +1,44 @@
-"""Etsy harvester for a-Shell mini (iPhone).
+"""Etsy harvester for a-Shell mini — parses HTML saved from Safari.
 
-Fetches Etsy search results for the configured niches over the phone's
-residential IP, extracts listing cards, and POSTs each niche batch to
-Render's /internal/ingest-candidates endpoint.
-
-Usage:
-    python harvest.py
+Workflow (once a week):
+  1. Open Safari on iPhone, go to https://www.etsy.com/search?q=home+decor
+     (also: jewelry, art+print). Scroll a bit so ~40-50 cards load.
+  2. Share -> Save to Files -> save into a-Shell mini's Documents folder as:
+        home_decor.html, jewelry.html, art_print.html
+     (a-Shell mini Documents folder is in the Files app under "a-Shell mini".)
+  3. Run: python harvest.py
 """
 
 import json
+import os
 import re
-import time
 import urllib.request
-import urllib.parse
 from html.parser import HTMLParser
 
-# ---- CONFIG ----
 RENDER_URL = "https://etsy-listing-auditor.onrender.com/internal/ingest-candidates"
 INGEST_SECRET = "02659d610ef665c4cf3b322d08b5efda"
-NICHES = ["home decor", "jewelry", "art print"]
-PER_NICHE = 50
-DELAY_SECONDS = 3.0
+
+NICHE_FILES = [
+    ("home decor", "home_decor.html"),
+    ("jewelry",    "jewelry.html"),
+    ("art print",  "art_print.html"),
+]
 
 
-class _ListingExtractor(HTMLParser):
-    """Crude HTMLParser that pulls data-listing-id anchors + nearby text."""
-
+class _Extractor(HTMLParser):
     def __init__(self):
         super().__init__()
         self.listings = []
-        self._current = None
-        self._in_title = False
-        self._in_price = False
-        self._text_buf = []
+        self._cur = None
         self._depth = 0
+        self._price_mode = False
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
-        # Etsy listing cards carry data-listing-id on an <a> or wrapper
-        if a.get("data-listing-id") and tag in ("a", "div", "li"):
-            self._current = {
-                "listing_id": a.get("data-listing-id"),
-                "listing_url": a.get("href") or a.get("data-listing-url") or "",
+        if a.get("data-listing-id") and self._cur is None:
+            self._cur = {
+                "listing_id": a["data-listing-id"],
+                "listing_url": a.get("href") or "",
                 "title": "",
                 "price_cents": None,
                 "image_urls": [],
@@ -52,84 +49,68 @@ class _ListingExtractor(HTMLParser):
                 "num_reviews": None,
             }
             self._depth = 0
-        if self._current is not None:
+        if self._cur is not None:
             if tag == "img":
                 src = a.get("src") or a.get("data-src")
                 if src:
-                    self._current["image_urls"].append(src)
-            if a.get("class") and "currency-value" in a.get("class"):
-                self._in_price = True
+                    self._cur["image_urls"].append(src)
+            cls = a.get("class") or ""
+            if "currency-value" in cls:
+                self._price_mode = True
 
     def handle_endtag(self, tag):
-        if self._current is not None:
-            if tag in ("a", "div", "li"):
-                if self._depth > 2:
-                    self.listings.append(self._current)
-                    self._current = None
+        if self._cur is not None and tag in ("a", "div", "li"):
             self._depth += 1
+            if self._depth >= 3:
+                self.listings.append(self._cur)
+                self._cur = None
+                self._depth = 0
 
     def handle_data(self, data):
-        if self._current is None:
+        if self._cur is None:
             return
         t = data.strip()
         if not t:
             return
-        if not self._current["title"] and len(t) > 15:
-            self._current["title"] = t
-        if self._in_price and re.search(r"\d", t):
+        if not self._cur["title"] and len(t) > 12:
+            self._cur["title"] = t
+        if self._price_mode:
             m = re.search(r"(\d[\d,]*\.?\d*)", t)
             if m:
                 try:
-                    self._current["price_cents"] = int(float(m.group(1).replace(",", "")) * 100)
+                    self._cur["price_cents"] = int(float(m.group(1).replace(",", "")) * 100)
                 except Exception:
                     pass
-            self._in_price = False
+            self._price_mode = False
 
 
-def fetch(url, headers):
-    req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=20) as r:
-        return r.read().decode("utf-8", errors="ignore")
+def parse_file(path):
+    if not os.path.exists(path):
+        print(f"    (missing {path})")
+        return []
+    with open(path, "r", encoding="utf-8", errors="ignore") as f:
+        html = f.read()
+    ex = _Extractor()
+    ex.feed(html)
 
-
-def harvest_niche(niche):
-    q = urllib.parse.quote(niche)
-    url = f"https://www.etsy.com/search?q={q}"
-    headers = {
-        "User-Agent": (
-            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) "
-            "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
-        ),
-        "Accept": "text/html,application/xhtml+xml",
-        "Accept-Language": "en-US,en;q=0.9",
-    }
-    html = fetch(url, headers)
-    p = _ListingExtractor()
-    p.feed(html)
-
-    # Clean / dedupe
+    out = []
     seen = set()
-    listings = []
-    for l in p.listings:
-        lid = l.get("listing_id")
+    for l in ex.listings:
+        lid = l["listing_id"]
         if not lid or lid in seen:
             continue
-        if not l.get("title") or not l.get("image_urls"):
+        if not l["title"] or not l["image_urls"]:
             continue
         seen.add(lid)
-        # Normalise listing_url: make absolute
-        u = l.get("listing_url") or ""
+        u = l["listing_url"]
         if u.startswith("/"):
             u = "https://www.etsy.com" + u
         l["listing_url"] = u or f"https://www.etsy.com/listing/{lid}"
-        # Shop name is often in a nearby shop link — take from URL slug if missing
-        if not l.get("shop_name"):
-            m = re.search(r"/shop/([^/?#]+)", u) if u else None
+        if not l["shop_name"]:
+            m = re.search(r"/shop/([^/?#]+)", l["listing_url"])
             l["shop_name"] = m.group(1) if m else "unknown-shop"
-        listings.append(l)
-        if len(listings) >= PER_NICHE:
-            break
-    return listings
+        out.append(l)
+    return out
 
 
 def post_batch(niche, listings):
@@ -137,10 +118,7 @@ def post_batch(niche, listings):
     req = urllib.request.Request(
         RENDER_URL,
         data=body,
-        headers={
-            "Content-Type": "application/json",
-            "X-Ingest-Secret": INGEST_SECRET,
-        },
+        headers={"Content-Type": "application/json", "X-Ingest-Secret": INGEST_SECRET},
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=60) as r:
@@ -148,24 +126,22 @@ def post_batch(niche, listings):
 
 
 def main():
-    print("🌱 Etsy harvest starting...")
+    print("Harvest starting (parsing saved Safari pages)...")
     total = 0
-    for niche in NICHES:
+    for niche, fname in NICHE_FILES:
+        print(f"  -> {niche} ({fname})", end=" ... ", flush=True)
+        listings = parse_file(fname)
+        print(f"{len(listings)} parsed")
+        if not listings:
+            continue
         try:
-            print(f"  → {niche} ...", end=" ", flush=True)
-            listings = harvest_niche(niche)
-            print(f"{len(listings)} listings found")
-            if not listings:
-                continue
             resp = post_batch(niche, listings)
-            print(f"    POST → {resp}")
+            print(f"     POST -> {resp}")
             total += len(listings)
         except Exception as e:
-            print(f"    ⚠️  {niche} failed: {e}")
-        time.sleep(DELAY_SECONDS)
-    print(f"✅ Done. Total harvested: {total}")
+            print(f"     POST failed: {e}")
+    print(f"Done. Total: {total}")
 
 
 if __name__ == "__main__":
     main()
-EOF
