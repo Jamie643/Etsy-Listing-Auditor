@@ -175,12 +175,13 @@ def _get_client() -> genai.Client:
 def generate_audit(listing: ListingInput, sender: str = "the team") -> tuple[ListingAudit, str]:
     """Try each model in order. Returns (audit, model_used).
 
-    Quota: checks cap before calling; only increments on SUCCESS.
-    Raises QuotaExceeded if today's text cap is already reached.
-    Raises RuntimeError if every model fails.
+    - Checks quota cap before calling; only increments on SUCCESS.
+    - On 429 RESOURCE_EXHAUSTED: raise QuotaExceeded immediately (so caller stops the run).
+    - On 503/404/other errors: try the next model.
+    Raises QuotaExceeded if cap hit or any model returns 429.
+    Raises RuntimeError if every model fails with non-429 errors.
     """
     db = get_db()
-    # 1) Check cap (does not increment)
     current_count = _quota_check(db, "gemini_text", "audit", settings.GEMINI_DAILY_CAP)
 
     client = _get_client()
@@ -210,14 +211,16 @@ def generate_audit(listing: ListingInput, sender: str = "the team") -> tuple[Lis
                 ),
             )
             audit = ListingAudit.model_validate(json.loads(resp.text))
-
-            # 2) Success! Now increment quota by 1.
             _quota_set(db, "gemini_text", "audit", current_count + 1)
             return audit, model_name
         except Exception as e:  # noqa: BLE001
-            log.warning("model %s failed: %s", model_name, e)
+            msg = str(e)
+            log.warning("model %s failed: %s", model_name, msg)
             last_err = e
+            # If Google says quota exhausted (429), stop the whole run immediately
+            if "429" in msg or "RESOURCE_EXHAUSTED" in msg:
+                raise QuotaExceeded("gemini_text", "audit", settings.GEMINI_DAILY_CAP)
+            # Otherwise (503, 404, validation error) try the next model
             continue
 
-    # All models failed -> do NOT increment quota.
     raise RuntimeError(f"All Gemini models failed. Last error: {last_err}")
