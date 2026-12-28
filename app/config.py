@@ -13,10 +13,12 @@ class Settings:
     TELEGRAM_BOT_TOKEN: str = os.environ["TELEGRAM_BOT_TOKEN"]
     TELEGRAM_USER_ID: int = int(os.environ["TELEGRAM_USER_ID"])
 
-    # Optional at boot — only needed when the daily job actually runs.
+    # Optional at boot — only needed when specific features run.
     APIFY_API_TOKEN: str | None = os.environ.get("APIFY_API_TOKEN")
+    INGEST_SECRET: str | None = os.environ.get("INGEST_SECRET")
+    LEAD_SOURCE: str = os.environ.get("LEAD_SOURCE", "queue")  # "queue" | "apify" | "etsy_api"
 
-       # Model chain, cheap-first. flash-lite is the default; flash / 3.8 are
+    # Model chain, cheap-first. flash-lite is the default; flash / 3.8 are
     # escalation only. 2.5-flash retires Oct 20 2026 — keep as last resort.
     GEMINI_MODELS: list[str] = [
         "gemini-2.5-flash-lite",
@@ -27,12 +29,16 @@ class Settings:
     # Image-gen model for the [🎨 Generate Mockup] button.
     GEMINI_IMAGE_MODEL: str = "gemini-2.5-flash-image"
 
-    # Cost guardrails (read by gemini_audit.py + image_gen.py).
+    # Cost guardrails (read by gemini_audit.py, image_gen.py, quota.py).
+    GEMINI_DAILY_CAP: int = 10
+    MAX_DAILY_IMAGE_EDITS: int = 5
+    APIFY_DAILY_RUN_CAP: int = 60
     MAX_PHOTOS_PER_AUDIT: int = 2
     MAX_OUTPUT_TOKENS: int = 950
 
     # Opener dedupe threshold (Jaccard on token sets).
     OPENER_JACCARD_THRESHOLD: float = 0.55
+
     # Etsy filter — approved by operator.
     MIN_SHOP_SALES: int = 50
     MAX_SHOP_SALES: int = 10_000
@@ -45,7 +51,5 @@ class Settings:
     # Cards to push per day.
     DAILY_CARD_TARGET: int = 10
 
-    # ---- Queue-mode (iPhone harvest -> Render ingest) ----
-    LEAD_SOURCE: str = os.environ.get("LEAD_SOURCE", "queue")   # "queue" | "apify" | "etsy_api"
-    INGEST_SECRET: str | None = os.environ.get("INGEST_SECRET")  # required for /internal/ingest-candidates
+
 settings = Settings()
