@@ -40,6 +40,15 @@ async def _alert(bot: Bot | None, text: str) -> None:
     except Exception as e:
         log.warning("Alert send failed: %s", e)
 
+def _reset_quota_if_no_audits(db, summary: dict) -> None:
+    """If the run made 0 audits and had errors, clear today's quota row so the
+    next run isn't blocked by failed 503/429 attempts."""
+    try:
+        if summary.get("audits_made", 0) == 0 and summary.get("errors"):
+            db.table("quota_usage").delete().eq("day", date.today().isoformat()).execute()
+            log.info("Reset quota_usage for %s (0 audits, errors present)", date.today().isoformat())
+    except Exception as e:  # noqa: BLE001
+        log.warning("quota reset failed: %s", e)
 
 def _price_ok(a: int | None, b: int | None) -> bool:
     if not a or not b:
