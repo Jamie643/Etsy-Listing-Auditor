@@ -1,15 +1,12 @@
 """Gemini listing-audit generator — Phase 1 locked prompt, P0/P2.5 upgrades.
 
-The SYSTEM prompt and WORKED_EXAMPLE below are frozen. Do not edit
-without re-testing output quality against Joe's bar.
-
-Changes vs. Phase 1:
-- Model order is cheap-first (flash-lite -> flash -> 3.8 as backup).
+- Model order is cheap-first with fallbacks (flash-lite -> 2.0-flash -> 2.5-flash -> 3.8-flash).
+- Quota: we CHECK the cap before calling, but only INCREMENT on success, so 503/429
+  failures never burn the daily budget.
 - Up to MAX_PHOTOS_PER_AUDIT images (target + benchmark = 2).
 - max_output_tokens capped (settings.MAX_OUTPUT_TOKENS).
-- ListingAudit: dropped chat_body, added opener_body + benchmark_gap.
-- ListingInput: added benchmark_photo_url, benchmark_title, favorites, niche.
-- Calls quota.check_and_increment(db, "gemini_text", "audit") before each call.
+- ListingAudit: diagnosis, fix1, fix2, opener_body, benchmark_gap.
+- ListingInput: target + optional benchmark + favorites/niche.
 - Compatible with google-genai 1.0.0 (no HttpRetryOptions).
 """
 
@@ -17,6 +14,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import date
 
 from google import genai
 from google.genai import types
@@ -24,7 +22,7 @@ from pydantic import BaseModel
 
 from app.config import settings
 from app.db.client import get_db
-from app.core.quota import check_and_increment
+from app.core.quota import QuotaExceeded
 
 log = logging.getLogger(__name__)
 
@@ -133,6 +131,35 @@ Look carefully at the photo(s). Describe what you actually see.
 """
 
 
+# ---------- Quota helpers ----------
+
+def _quota_get(db, provider: str, kind: str) -> int:
+    today = date.today().isoformat()
+    row = (
+        db.table("quota_usage")
+        .select("calls")
+        .eq("day", today).eq("provider", provider).eq("kind", kind)
+        .limit(1).execute()
+    )
+    return row.data[0]["calls"] if row.data else 0
+
+
+def _quota_set(db, provider: str, kind: str, new_count: int) -> None:
+    today = date.today().isoformat()
+    db.table("quota_usage").upsert(
+        {"day": today, "provider": provider, "kind": kind, "calls": new_count},
+        on_conflict="day,provider,kind",
+    ).execute()
+
+
+def _quota_check(db, provider: str, kind: str, cap: int) -> int:
+    """Return current count; raise QuotaExceeded if already at cap. Does NOT increment."""
+    current = _quota_get(db, provider, kind)
+    if current >= cap:
+        raise QuotaExceeded(provider, kind, cap)
+    return current
+
+
 # ---------- Client ----------
 
 _client: genai.Client | None = None
@@ -148,11 +175,13 @@ def _get_client() -> genai.Client:
 def generate_audit(listing: ListingInput, sender: str = "the team") -> tuple[ListingAudit, str]:
     """Try each model in order. Returns (audit, model_used).
 
-    Raises QuotaExceeded (from quota.check_and_increment) if today's text cap is hit.
-    Raises RuntimeError if every model fails — caller logs to `jobs` table.
+    Quota: checks cap before calling; only increments on SUCCESS.
+    Raises QuotaExceeded if today's text cap is already reached.
+    Raises RuntimeError if every model fails.
     """
-    # Quota check BEFORE any model call so a capped run never spends tokens.
-    check_and_increment(get_db(), "gemini_text", "audit")
+    db = get_db()
+    # 1) Check cap (does not increment)
+    current_count = _quota_check(db, "gemini_text", "audit", settings.GEMINI_DAILY_CAP)
 
     client = _get_client()
     prompt = _build_user_prompt(listing, sender)
@@ -181,10 +210,14 @@ def generate_audit(listing: ListingInput, sender: str = "the team") -> tuple[Lis
                 ),
             )
             audit = ListingAudit.model_validate(json.loads(resp.text))
+
+            # 2) Success! Now increment quota by 1.
+            _quota_set(db, "gemini_text", "audit", current_count + 1)
             return audit, model_name
         except Exception as e:  # noqa: BLE001
             log.warning("model %s failed: %s", model_name, e)
             last_err = e
             continue
 
+    # All models failed -> do NOT increment quota.
     raise RuntimeError(f"All Gemini models failed. Last error: {last_err}")
