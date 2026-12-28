@@ -1,24 +1,19 @@
 """Daily job (queue mode): read status='new' listings from Supabase, pre-filter,
 match a niche benchmark, call Gemini, write audits.
 
-Flow:
-  1. Pull up to DAILY_CARD_TARGET*3 listings with status='new'.
-  2. For each:
-     a. Deterministic pre-filter via prefilter.score_listing(title, tags, description).
-        Skip if flaw_score < 1 (no structural flaw = no reason to spend Gemini).
-     b. Dedupe: skip if primary_image_hash already has an audit.
-     c. Match a benchmark listing in the same niche, price within ±50%.
-     d. Call generate_audit (quota-checked inside) with target + benchmark photo.
-     e. Jaccard check opener_body against last 20 audits; retry once if too similar.
-     f. Insert audit + set listing status='audited'.
-  3. QuotaExceeded -> stop cleanly, record jobs.error='quota_cap:...'.
+Includes:
+- Pre-filter via prefilter.score_listing
+- Benchmark matching per niche
+- Jaccard opener dedupe (one retry)
+- Clean quota handling (stops on QuotaExceeded, records jobs.error)
+- Auto-reset of today's quota_usage row when a run finishes with 0 audits + errors
 """
 
 from __future__ import annotations
 
 import logging
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from aiogram import Bot
 
@@ -40,15 +35,6 @@ async def _alert(bot: Bot | None, text: str) -> None:
     except Exception as e:
         log.warning("Alert send failed: %s", e)
 
-def _reset_quota_if_no_audits(db, summary: dict) -> None:
-    """If the run made 0 audits and had errors, clear today's quota row so the
-    next run isn't blocked by failed 503/429 attempts."""
-    try:
-        if summary.get("audits_made", 0) == 0 and summary.get("errors"):
-            db.table("quota_usage").delete().eq("day", date.today().isoformat()).execute()
-            log.info("Reset quota_usage for %s (0 audits, errors present)", date.today().isoformat())
-    except Exception as e:  # noqa: BLE001
-        log.warning("quota reset failed: %s", e)
 
 def _price_ok(a: int | None, b: int | None) -> bool:
     if not a or not b:
@@ -65,7 +51,6 @@ def _benchmark_score(r: dict) -> int:
 
 
 def _find_benchmark(db, niche: str | None, price_cents: int | None, exclude_id: str) -> dict | None:
-    """Pick one is_benchmark=TRUE listing in same niche, price within ±50%."""
     try:
         rows = (
             db.table("listings")
@@ -104,7 +89,6 @@ def _jaccard(a: str, b: str) -> float:
 
 
 def _opener_too_similar(db, opener: str) -> bool:
-    """True if opener is > threshold Jaccard-similar to any of last 20 openers."""
     try:
         rows = (
             db.table("audits")
@@ -120,6 +104,17 @@ def _opener_too_similar(db, opener: str) -> bool:
     except Exception as e:  # noqa: BLE001
         log.warning("jaccard check failed: %s", e)
     return False
+
+
+def _reset_quota_if_no_audits(db, summary: dict) -> None:
+    """If a run finishes with 0 audits and errors, clear today's quota_usage
+    so failed 503/429 attempts don't block the next run."""
+    try:
+        if summary.get("audits_made", 0) == 0 and summary.get("errors"):
+            db.table("quota_usage").delete().eq("day", date.today().isoformat()).execute()
+            log.info("Reset quota_usage for %s (0 audits, errors present)", date.today().isoformat())
+    except Exception as e:  # noqa: BLE001
+        log.warning("quota reset failed: %s", e)
 
 
 async def run_daily_job(bot: Bot | None = None) -> dict:
@@ -162,12 +157,10 @@ async def run_daily_job(bot: Bot | None = None) -> dict:
                 db.table("listings").update({"status": "skipped"}).eq("id", listing_uuid).execute()
                 continue
 
-            # --- Deterministic pre-filter ---
             tags = listing.get("tags") or []
             desc = listing.get("description") or ""
             flaw_score, flaw_flags = score_listing(title, tags, desc)
 
-            # Store prefilter results on the listing for observability
             try:
                 db.table("listings").update({
                     "flaw_score": flaw_score,
@@ -181,7 +174,6 @@ async def run_daily_job(bot: Bot | None = None) -> dict:
                 db.table("listings").update({"status": "skipped"}).eq("id", listing_uuid).execute()
                 continue
 
-            # --- Dedupe: already has an audit? ---
             existing_audit = (
                 db.table("audits").select("id").eq("listing_id", listing_uuid).limit(1).execute()
             )
@@ -189,19 +181,16 @@ async def run_daily_job(bot: Bot | None = None) -> dict:
                 db.table("listings").update({"status": "skipped"}).eq("id", listing_uuid).execute()
                 continue
 
-            # --- Shop info ---
             shop_row = db.table("shops").select("shop_name, niche").eq("id", listing["shop_id"]).single().execute()
             shop_name = shop_row.data.get("shop_name") if shop_row.data else "Unknown"
             niche = shop_row.data.get("niche") if shop_row.data else ""
 
-            # --- Benchmark match ---
             bench = _find_benchmark(db, niche, listing.get("price_cents"), listing_uuid)
             bench_title = bench.get("title") if bench else ""
             bench_urls = (bench.get("image_urls") or []) if bench else []
             bench_photo = bench_urls[0] if bench_urls else ""
             bench_id = bench.get("id") if bench else None
 
-            # --- Gemini ---
             try:
                 audit, model_used = generate_audit(
                     ListingInput(
@@ -225,7 +214,6 @@ async def run_daily_job(bot: Bot | None = None) -> dict:
                 summary["errors"].append(f"{listing_uuid}: {e}")
                 continue
 
-            # --- Jaccard opener dedupe (one retry) ---
             if _opener_too_similar(db, audit.opener_body):
                 log.info("Opener too similar for %s — retrying once", listing_uuid)
                 try:
@@ -290,7 +278,7 @@ async def run_daily_job(bot: Bot | None = None) -> dict:
             "error": "; ".join(summary["errors"])[:1000] if summary["errors"] else None,
         }).eq("id", job_id).execute()
 
-      _reset_quota_if_no_audits(db, summary)
+    _reset_quota_if_no_audits(db, summary)
 
     log.info("Daily job complete: %s", summary)
     return summary
