@@ -20,8 +20,9 @@ class Settings:
 
     # Model chain, cheap-first. flash-lite is the default; flash / 3.8 are
     # escalation only. 2.5-flash retires Oct 20 2026 — keep as last resort.
-    GEMINI_MODELS: list[str] = [
+       GEMINI_MODELS: list[str] = [
         "gemini-2.5-flash-lite",
+        "gemini-2.0-flash",
         "gemini-2.5-flash",
         "gemini-3.8-flash",
     ]
