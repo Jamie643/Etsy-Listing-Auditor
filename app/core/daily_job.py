@@ -290,5 +290,7 @@ async def run_daily_job(bot: Bot | None = None) -> dict:
             "error": "; ".join(summary["errors"])[:1000] if summary["errors"] else None,
         }).eq("id", job_id).execute()
 
+      _reset_quota_if_no_audits(db, summary)
+
     log.info("Daily job complete: %s", summary)
     return summary
