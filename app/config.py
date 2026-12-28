@@ -24,7 +24,7 @@ class Settings:
     GEMINI_MODELS: list[str] = [
         "gemini-3.5-flash-lite",
         "gemini-3.8-flash",
-        "gemini-2.5-flash",
+        "gemini-3.6-flash",
     ]
     # Image-gen model for the [🎨 Generate Mockup] button.
     GEMINI_IMAGE_MODEL: str = "gemini-2.5-flash-image"
