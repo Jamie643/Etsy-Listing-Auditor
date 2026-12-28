@@ -22,9 +22,9 @@ class Settings:
     # steady fallback for 503 spikes; 2.5-flash / 3.8-flash as escalation.
     
     GEMINI_MODELS: list[str] = [
-        "gemini-2.5-flash-lite",
-        "gemini-2.5-flash",
+        "gemini-3.5-flash-lite",
         "gemini-3.8-flash",
+        "gemini-2.5-flash",
     ]
     # Image-gen model for the [🎨 Generate Mockup] button.
     GEMINI_IMAGE_MODEL: str = "gemini-2.5-flash-image"
