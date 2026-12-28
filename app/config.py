@@ -18,9 +18,9 @@ class Settings:
     INGEST_SECRET: str | None = os.environ.get("INGEST_SECRET")
     LEAD_SOURCE: str = os.environ.get("LEAD_SOURCE", "queue")  # "queue" | "apify" | "etsy_api"
 
-    # Model chain, cheap-first. flash-lite is the default; flash / 3.8 are
-    # escalation only. 2.5-flash retires Oct 20 2026 — keep as last resort.
-       GEMINI_MODELS: list[str] = [
+    # Model chain, cheap-first. flash-lite is default; 2.0-flash is the
+    # steady fallback for 503 spikes; 2.5-flash / 3.8-flash as escalation.
+    GEMINI_MODELS: list[str] = [
         "gemini-2.5-flash-lite",
         "gemini-2.0-flash",
         "gemini-2.5-flash",
