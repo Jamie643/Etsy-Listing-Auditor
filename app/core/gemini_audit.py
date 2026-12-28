@@ -1,7 +1,16 @@
-"""Gemini listing-audit generator — Phase 1 locked prompt.
+"""Gemini listing-audit generator — Phase 1 locked prompt, P0/P2.5 upgrades.
 
 The SYSTEM prompt and WORKED_EXAMPLE below are frozen. Do not edit
 without re-testing output quality against Joe's bar.
+
+Changes vs. Phase 1:
+- Model order is cheap-first (flash-lite -> flash -> 3.8 as backup).
+- Up to MAX_PHOTOS_PER_AUDIT images (target + benchmark = 2).
+- max_output_tokens capped (settings.MAX_OUTPUT_TOKENS).
+- ListingAudit: dropped chat_body, added opener_body + benchmark_gap.
+- ListingInput: added benchmark_photo_url, benchmark_title, favorites, niche.
+- Calls quota.check_and_increment(db, "gemini_text", "audit") before each call.
+- Compatible with google-genai 1.0.0 (no HttpRetryOptions).
 """
 
 from __future__ import annotations
@@ -11,9 +20,11 @@ import logging
 
 from google import genai
 from google.genai import types
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from app.config import settings
+from app.db.client import get_db
+from app.core.quota import check_and_increment
 
 log = logging.getLogger(__name__)
 
@@ -23,8 +34,12 @@ log = logging.getLogger(__name__)
 class ListingInput(BaseModel):
     shop: str
     title: str
-    photo_urls: list[str]          # 1-5 photos, Gemini sees them all
+    photo_urls: list[str]
     price: str = ""
+    favorites: int = 0
+    niche: str = ""
+    benchmark_title: str = ""
+    benchmark_photo_url: str = ""
 
 
 class ListingFix(BaseModel):
@@ -39,8 +54,8 @@ class ListingAudit(BaseModel):
     diagnosis: str
     fix1: ListingFix
     fix2: ListingFix
-    chat_subject: str
-    chat_body: str
+    opener_body: str
+    benchmark_gap: str
 
 
 # ---------- LOCKED prompt ----------
@@ -54,9 +69,10 @@ Rules:
 - Diagnose in plain terms what a shopper sees. Talk about the small thumbnail on the phone screen. Talk about the product filling the frame. Talk about the title reading like a list of words instead of a sentence.
 - You can SEE the listing photos. Describe what is actually in them — background, framing, lighting, how big the product is. Do not guess.
 - Two fixes. Each fix has a real rewritten title, a real reshoot direction, and a real opening line of the description. Joe should be able to act on each one today with his phone camera and his Etsy app.
-- The chat message must give both fixes away for free. No "would you be open to a call". No homework. Close with one line of credibility and a signoff.
-- Plain text in the chat body. No markdown asterisks, no bullet symbols, no emojis.
+- The opener is a 2-sentence Etsy chat opener. No links. No pitch. It references the listing's favourites count (given below) and one specific visual thing you noticed. It ends with a low-friction permission question like "Mind if I send over a quick mockup I put together for it?".
+- Plain text. No markdown asterisks, no bullet symbols, no emojis.
 - Never invent prices, sales numbers, reviews, or claims about the shop.
+- If a benchmark listing is provided (a top performer in the same niche), use it to write benchmark_gap: one sentence about what the top seller does differently in the first photo or first 30 title characters. Keep it concrete.
 """
 
 WORKED_EXAMPLE = """
@@ -67,6 +83,8 @@ Input listing:
   Title: "Handmade Ceramic Mug Pottery Coffee Cup Stoneware Tea Cup Hand Thrown Gift for Her Kitchen Decor Housewarming Gift"
   Photo: a ceramic mug on a busy patterned tablecloth, taken from above, mug small in frame
   Price: $32
+  Favorites: 41
+  Niche: home decor
 
 Output should sound like this:
 
@@ -85,28 +103,22 @@ New title: Handmade Speckled Mug — Thoughtful Housewarming Gift for Coffee Lov
 New first photo: Same mug on the same light surface, but add one small sprig of dried eucalyptus next to it. The prop should sit beside the mug, not behind it. One prop, not five.
 New opening line: A handmade mug is the kind of gift that gets used every single morning — not the kind that sits on a shelf.
 
-Chat message:
-Subject: A quick photo fix for your speckled mug listing
+Opener body:
+Hi there — I came across your speckled mug this morning and it already has 41 favourites, so clearly people love it. One thing I noticed on my phone: the mug gets a bit lost in the patterned cloth behind it. Mind if I send over a quick mockup I put together for it?
 
-Hi there,
-
-I came across your shop this morning and spent a minute on your speckled stoneware mug. The mug itself is lovely — the glaze and the shape do the work. But the first photo isn't helping you. On a phone, the mug gets lost in the patterned tablecloth behind it, so people scrolling past never really see it.
-
-Two things you can try this week, free of charge:
-
-1. The Thumbnail Rescue. Move the mug to a plain white or light wood surface by a window. Shoot from just above the rim so the inside and the glaze both show. Get close enough that the mug fills about 70% of the frame. Morning light, no flash.
-
-2. Rewrite the title. Yours reads like a list. Try: "Speckled Stoneware Mug — Hand-Thrown, 12oz Coffee Cup in Oatmeal Glaze". It says what the mug is and who it is for, without trying to be everything at once.
-
-I help small Etsy shops fix listings like this every week. Hope these help.
-
-Best,
-[your name]
+Benchmark gap:
+Top sellers in home decor lead with the material + size in the first 30 characters ("Handmade Speckled Mug, 12oz") and show the piece on a clean light surface so the shape reads at thumbnail size.
 --- END WORKED EXAMPLE ---
 """
 
 
 def _build_user_prompt(listing: ListingInput, sender: str) -> str:
+    bench_block = ""
+    if listing.benchmark_photo_url:
+        bench_block = f"""
+A top-performing listing in the same niche is attached as the second image. Use it to write benchmark_gap.
+Benchmark title: {listing.benchmark_title}
+"""
     return f"""{WORKED_EXAMPLE}
 
 Now produce the same for this real listing. Sender name for the signoff: {sender}.
@@ -114,7 +126,9 @@ Now produce the same for this real listing. Sender name for the signoff: {sender
 Shop: {listing.shop}
 Title: {listing.title}
 Price: {listing.price}
-
+Favorites: {listing.favorites}
+Niche: {listing.niche}
+{bench_block}
 Look carefully at the photo(s). Describe what you actually see.
 """
 
@@ -127,31 +141,29 @@ _client: genai.Client | None = None
 def _get_client() -> genai.Client:
     global _client
     if _client is None:
-        _client = genai.Client(
-            api_key=settings.GEMINI_API_KEY,
-            http_options=types.HttpOptions(
-                retry_options=types.HttpRetryOptions(
-                    attempts=4,
-                    initial_delay=2.0,
-                    max_delay=45.0,
-                )
-            ),
-        )
+        _client = genai.Client(api_key=settings.GEMINI_API_KEY)
     return _client
 
 
 def generate_audit(listing: ListingInput, sender: str = "the team") -> tuple[ListingAudit, str]:
     """Try each model in order. Returns (audit, model_used).
 
+    Raises QuotaExceeded (from quota.check_and_increment) if today's text cap is hit.
     Raises RuntimeError if every model fails — caller logs to `jobs` table.
     """
+    # Quota check BEFORE any model call so a capped run never spends tokens.
+    check_and_increment(get_db(), "gemini_text", "audit")
+
     client = _get_client()
     prompt = _build_user_prompt(listing, sender)
 
-    # Build content parts: text prompt + up to 5 photos
+    max_imgs = settings.MAX_PHOTOS_PER_AUDIT
     parts: list = [prompt]
-    for url in listing.photo_urls[:5]:
+    target_slots = max_imgs - 1 if listing.benchmark_photo_url else max_imgs
+    for url in listing.photo_urls[:target_slots]:
         parts.append(types.Part.from_uri(file_uri=url, mime_type="image/jpeg"))
+    if listing.benchmark_photo_url:
+        parts.append(types.Part.from_uri(file_uri=listing.benchmark_photo_url, mime_type="image/jpeg"))
 
     last_err: Exception | None = None
 
@@ -165,6 +177,7 @@ def generate_audit(listing: ListingInput, sender: str = "the team") -> tuple[Lis
                     response_mime_type="application/json",
                     response_schema=ListingAudit,
                     temperature=0.9,
+                    max_output_tokens=settings.MAX_OUTPUT_TOKENS,
                 ),
             )
             audit = ListingAudit.model_validate(json.loads(resp.text))
