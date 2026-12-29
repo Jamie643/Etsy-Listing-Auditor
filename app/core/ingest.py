@@ -64,9 +64,9 @@ def ingest_batch(payload: dict[str, Any]) -> dict[str, int]:
     tagged_benchmarks = 0
     seen_hashes: set[str] = set()
 
-    # 1) Tag top-5 by benchmark_score BEFORE insert, so we can set is_benchmark
-    #    in one write. Sort a copy; keep original order for insertion.
-    ranked = sorted(raw_listings, key=_benchmark_score, reverse=True)
+    # Etsy's search order is itself a ranking signal (favorites/reviews are 0
+    # from mobile harvest). Tag the first 5 in the order Etsy returned them.
+    ranked = list(raw_listings)
     top5_ids = {
         str(l.get("listing_id") or "")
         for l in ranked[:5]
