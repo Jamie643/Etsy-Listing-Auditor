@@ -1,5 +1,7 @@
 """FastAPI entrypoint. Webhook + internal job trigger."""
 
+from app.web.audit_page import router as audit_page_router
+
 import logging
 
 from fastapi import FastAPI, Request, HTTPException
@@ -16,6 +18,7 @@ logging.basicConfig(level=logging.INFO)
 log = logging.getLogger(__name__)
 
 app = FastAPI(title="Etsy Listing Auditor")
+app.include_router(audit_page_router)
 
 bot = Bot(token=settings.TELEGRAM_BOT_TOKEN)
 dp = Dispatcher()
