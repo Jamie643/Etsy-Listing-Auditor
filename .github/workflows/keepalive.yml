@@ -11,7 +11,7 @@ jobs:
     steps:
       - name: Ping Render health endpoint
         run: |
-          curl -sS --max-time 120 \
+          curl -sS --max-time 1800 \
             https://etsy-listing-auditor.onrender.com/health \
             -o /dev/null \
             -w "HTTP %{http_code} in %{time_total}s\n"

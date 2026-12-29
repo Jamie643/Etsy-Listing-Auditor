@@ -132,7 +132,7 @@ async def run_daily_job(bot: Bot | None = None) -> dict:
             db.table("listings")
             .select("id, shop_id, listing_id, listing_url, title, price_cents, image_urls, favorites, primary_image_hash, num_reviews, tags, description")
             .eq("status", "new")
-            .limit(settings.DAILY_CARD_TARGET * 3)
+            .limit(settings.DAILY_CARD_TARGET)
             .execute()
         ).data or []
 
