@@ -43,24 +43,21 @@ def _looks_like_bot(request: Request) -> bool:
 
 
 async def _notify_view(slug: str, shop_name: str, shop_url: str, ig_handle: str | None, view_count: int) -> None:
-    """Best-effort Telegram ping via aiogram Bot (imported lazily to avoid cycles)."""
+    """Best-effort Telegram ping via aiogram Bot."""
     if not settings.TELEGRAM_BOT_TOKEN or not settings.TELEGRAM_USER_ID:
         return
     try:
         from aiogram import Bot
         bot = Bot(token=settings.TELEGRAM_BOT_TOKEN)
         ig_line = f"IG: @{ig_handle}" if ig_handle else "IG: Not stored — check Etsy About section"
+        base = getattr(settings, "PUBLIC_BASE_URL", "https://etsy-listing-auditor.onrender.com")
+        page_url = f"{base}/a/{slug}"
         text = (
             f"👀 <b>Audit Opened!</b> (View #{view_count})\n"
             f"Shop: {shop_name}\n"
             f"Etsy: {shop_url}\n"
             f"{ig_line}\n"
-            f"Page: {settings.PUBLIC_BASE_URL}/a/{slug}" if hasattr(settings, "PUBLIC_BASE_URL") else
-            f"👀 <b>Audit Opened!</b> (View #{view_count})\n"
-            f"Shop: {shop_name}\n"
-            f"Etsy: {shop_url}\n"
-            f"{ig_line}\n"
-            f"Page: /a/{slug}"
+            f"Page: {page_url}"
         )
         await bot.send_message(chat_id=settings.TELEGRAM_USER_ID, text=text, parse_mode="HTML")
         await bot.session.close()
