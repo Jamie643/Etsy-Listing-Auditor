@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ shop.shop_name }} — Quick Listing Audit</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-50 text-gray-900 font-sans">
+  <main class="max-w-xl mx-auto px-4 py-8">
+
+    <header class="mb-6">
+      <p class="text-xs uppercase tracking-wider text-gray-500 mb-1">Quick listing audit</p>
+      <h1 class="text-2xl font-semibold">{{ shop.shop_name }}</h1>
+      <p class="text-sm text-gray-600 mt-1">{{ listing.title }}</p>
+      <a href="{{ listing.listing_url }}" target="_blank" rel="noopener"
+         class="text-sm text-blue-600 hover:underline">View on Etsy →</a>
+    </header>
+
+    {% if diagnosis %}
+    <section class="bg-white rounded-xl shadow-sm p-5 mb-5">
+      <h2 class="text-sm font-semibold uppercase tracking-wide text-gray-500 mb-2">What I noticed</h2>
+      <p class="text-gray-800 leading-relaxed">{{ diagnosis }}</p>
+    </section>
+    {% endif %}
+
+    <section class="bg-white rounded-xl shadow-sm p-5 mb-5">
+      <h2 class="text-sm font-semibold uppercase tracking-wide text-gray-500 mb-3">Before &amp; After</h2>
+
+      <div class="grid grid-cols-2 gap-3">
+        <div>
+          <p class="text-xs text-gray-500 mb-1">Current thumbnail</p>
+          {% if first_image %}
+            <img src="{{ first_image }}" alt="Current thumbnail" class="w-full rounded-lg border" />
+          {% else %}
+            <div class="w-full aspect-square rounded-lg border bg-gray-100 flex items-center justify-center text-xs text-gray-400">No image</div>
+          {% endif %}
+        </div>
+
+        <div>
+          <p class="text-xs text-gray-500 mb-1">Suggested direction</p>
+          {% if mockup_mode == 'image' and after_image_url %}
+            <img src="{{ after_image_url }}" alt="Suggested thumbnail" class="w-full rounded-lg border" />
+          {% elif mockup_mode == 'text_spec' and mockup_text_spec %}
+            <div class="w-full rounded-lg border bg-blue-50 p-3 text-xs text-gray-800 whitespace-pre-line">{{ mockup_text_spec }}</div>
+          {% else %}
+            <div class="w-full rounded-lg border bg-gray-100 p-3 text-xs text-gray-500">
+              {{ audit.fix1_new_photo or "Reshoot direction will appear here after the mockup is generated." }}
+            </div>
+          {% endif %}
+        </div>
+      </div>
+    </section>
+
+    <section class="bg-white rounded-xl shadow-sm p-5 mb-5">
+      <h2 class="text-sm font-semibold uppercase tracking-wide text-gray-500 mb-3">Mobile title preview</h2>
+      <div class="space-y-3">
+        <div>
+          <p class="text-xs text-gray-500 mb-1">Your current title (cuts off on mobile at 40 chars)</p>
+          <p class="font-mono text-sm bg-gray-100 rounded p-2">{{ title_truncated }}</p>
+        </div>
+        {% if new_title_truncated %}
+        <div>
+          <p class="text-xs text-gray-500 mb-1">Suggested title (front-loaded)</p>
+          <p class="font-mono text-sm bg-green-50 rounded p-2">{{ new_title_truncated }}</p>
+        </div>
+        {% endif %}
+      </div>
+    </section>
+
+    {% if benchmark_gap %}
+    <section class="bg-amber-50 rounded-xl border border-amber-200 p-5 mb-5">
+      <h2 class="text-sm font-semibold uppercase tracking-wide text-amber-800 mb-2">What top sellers in your niche do</h2>
+      <p class="text-amber-900 leading-relaxed">{{ benchmark_gap }}</p>
+    </section>
+    {% endif %}
+
+    {% if favorites and favorites > 0 %}
+    <section class="bg-white rounded-xl shadow-sm p-5 mb-5">
+      <p class="text-sm text-gray-700">
+        This listing already has <strong>{{ favorites }}</strong> favourites — the demand is there.
+        Fixing the thumbnail and front-loading the title can convert those browsers into buyers.
+      </p>
+    </section>
+    {% endif %}
+
+    <section class="bg-gray-900 text-white rounded-xl p-5 mb-5">
+      <h2 class="text-lg font-semibold mb-2">Want me to do this for your top 5 listings?</h2>
+      <p class="text-sm text-gray-300 mb-4">
+        I'll run this same teardown + studio mockup direction on your 5 most underperforming listings and send you a private link.
+      </p>
+      {% if gumroad_url %}
+        <a href="{{ gumroad_url }}" target="_blank" rel="noopener"
+           class="inline-block bg-white text-gray-900 font-semibold px-5 py-2.5 rounded-lg hover:bg-gray-100">
+          Fix my top 5 — $29 →
+        </a>
+      {% endif %}
+      <p class="text-xs text-gray-400 mt-3">
+        Or just reply to my Etsy message — happy to chat.
+        {% if your_handle %} · DM @{{ your_handle }} on Instagram{% endif %}
+      </p>
+    </section>
+
+    <footer class="text-center text-xs text-gray-400 mt-8">
+      Made with care — not a robot pitch. View #{{ view_count }}.
+    </footer>
+
+  </main>
+</body>
+</html>
