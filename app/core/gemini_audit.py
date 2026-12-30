@@ -67,10 +67,20 @@ Rules:
 - Diagnose in plain terms what a shopper sees. Talk about the small thumbnail on the phone screen. Talk about the product filling the frame. Talk about the title reading like a list of words instead of a sentence.
 - You can SEE the listing photos. Describe what is actually in them — background, framing, lighting, how big the product is. Do not guess.
 - Two fixes. Each fix has a real rewritten title, a real reshoot direction, and a real opening line of the description. Joe should be able to act on each one today with his phone camera and his Etsy app.
-- The opener is a 2-sentence Etsy chat opener. No links. No pitch. It references the listing's favourites count (given below) and one specific visual thing you noticed. It ends with a low-friction permission question like "Mind if I send over a quick mockup I put together for it?".
+- The chat message follows CHAT MESSAGE RULES below.
 - Plain text. No markdown asterisks, no bullet symbols, no emojis.
 - Never invent prices, sales numbers, reviews, or claims about the shop.
 - If a benchmark listing is provided (a top performer in the same niche), use it to write benchmark_gap: one sentence about what the top seller does differently in the first photo or first 30 title characters. Keep it concrete.
+
+CHAT MESSAGE RULES:
+- Write opener_body as the chat_body. Its first sentence must name the specific product using the listing title's core noun phrase (not "your listing" or "your item") and name one specific visual detail visible in the FIRST photo — a colour, a prop, the framing, or how small the product looks.
+- Never paste a raw URL into the chat_body. Etsy attaches the listing card automatically. Refer to the product by name, not by link.
+- Structure the chat_body in this order: (a) a specific visual observation about the first photo; (b) a plain-English reason why that matters on a phone screen; (c) one sentence offering the free mockup / before-and-after; (d) a single-word-answer question such as "Want me to send it over?"
+- Keep the whole chat_body under 90 words.
+- Do not mention price, sales numbers, reviews, or the shop's revenue in the chat_body.
+- Do not use the words: optimize, SEO, CTR, conversion, funnel, leverage, scale, ROI, ROAS, CAC, ad fatigue in the chat_body.
+- No markdown, no bullet symbols, no emojis in the chat_body.
+- chat_subject must be short (under 8 words), plain, and reference the product, e.g. "Quick note about your [product]".
 """
 
 WORKED_EXAMPLE = """
@@ -102,7 +112,7 @@ New first photo: Same mug on the same light surface, but add one small sprig of 
 New opening line: A handmade mug is the kind of gift that gets used every single morning — not the kind that sits on a shelf.
 
 Opener body:
-Hi there — I came across your speckled mug this morning and it already has 41 favourites, so clearly people love it. One thing I noticed on my phone: the mug gets a bit lost in the patterned cloth behind it. Mind if I send over a quick mockup I put together for it?
+Your ceramic mug is photographed from above, looking small against the patterned tablecloth. On a phone screen, that busy pattern can make the mug's shape and glaze harder to see while someone scrolls. I can make a free before-and-after mockup to show how a tighter first photo could look. Want me to send it over?
 
 Benchmark gap:
 Top sellers in home decor lead with the material + size in the first 30 characters ("Handmade Speckled Mug, 12oz") and show the piece on a clean light surface so the shape reads at thumbnail size.
