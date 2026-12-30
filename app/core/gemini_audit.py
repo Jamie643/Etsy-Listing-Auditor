@@ -18,7 +18,7 @@ from datetime import date
 
 from google import genai
 from google.genai import types
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.config import settings
 from app.db.client import get_db
@@ -34,7 +34,10 @@ class ListingInput(BaseModel):
     title: str
     photo_urls: list[str]
     price: str = ""
-    favorites: int = 0
+    favorites: int | None = None
+    in_carts: int | None = None
+    bought_last_24h: int | None = None
+    benchmarks: list[dict] = Field(default_factory=list)
     niche: str = ""
     benchmark_title: str = ""
     benchmark_photo_url: str = ""
@@ -71,6 +74,7 @@ Rules:
 - Plain text. No markdown asterisks, no bullet symbols, no emojis.
 - Never invent prices, sales numbers, reviews, or claims about the shop.
 - If a benchmark listing is provided (a top performer in the same niche), use it to write benchmark_gap: one sentence about what the top seller does differently in the first photo or first 30 title characters. Keep it concrete.
+If a demand counter is null, do not claim the listing has no sales — Etsy only shows these counters on some listings. Treat null as unknown.
 
 CHAT MESSAGE RULES:
 - Write opener_body as the chat_body. Its first sentence must name the specific product using the listing title's core noun phrase (not "your listing" or "your item") and name one specific visual detail visible in the FIRST photo — a colour, a prop, the framing, or how small the product looks.
@@ -127,6 +131,24 @@ def _build_user_prompt(listing: ListingInput, sender: str) -> str:
 A top-performing listing in the same niche is attached as the second image. Use it to write benchmark_gap.
 Benchmark title: {listing.benchmark_title}
 """
+    demand_block = f"""Demand signals (Etsy counters; null means Etsy is not displaying it,
+NOT zero sales):
+Favorites: {listing.favorites}
+In carts: {listing.in_carts}
+Bought in last 24h: {listing.bought_last_24h}
+"""
+    if listing.benchmarks:
+        lines = ["Similar listings (Etsy search on the client's keywords):"]
+        for b in listing.benchmarks[:3]:
+            lines.append(
+                f"- {b['benchmark_title']} | shop={b.get('benchmark_shop')} "
+                f"| price={b.get('benchmark_price_cents')} "
+                f"| fav={b.get('benchmark_favorites')} "
+                f"| carts={b.get('benchmark_in_carts')} "
+                f"| bought24h={b.get('benchmark_bought_last_24h')} "
+                f"| score={b.get('benchmark_score')}"
+            )
+        demand_block += "\n" + "\n".join(lines) + "\n"
     return f"""{WORKED_EXAMPLE}
 
 Now produce the same for this real listing. Sender name for the signoff: {sender}.
@@ -134,7 +156,7 @@ Now produce the same for this real listing. Sender name for the signoff: {sender
 Shop: {listing.shop}
 Title: {listing.title}
 Price: {listing.price}
-Favorites: {listing.favorites}
+{demand_block}
 Niche: {listing.niche}
 {bench_block}
 Look carefully at the photo(s). Describe what you actually see.

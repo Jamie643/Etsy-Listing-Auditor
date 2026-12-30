@@ -36,6 +36,7 @@ import hashlib
 import logging
 from typing import Any
 
+from app.core.prefilter import score_listing
 from app.db.client import get_db
 
 log = logging.getLogger(__name__)
@@ -132,6 +133,11 @@ def ingest_batch(payload: dict[str, Any]) -> dict[str, int]:
                 continue
 
         try:
+            flaw_score, flaw_flags = score_listing(
+                title,
+                raw.get("tags") or [],
+                raw.get("description") or "",
+            )
             db.table("listings").insert({
                 "shop_id": shop_id,
                 "listing_id": listing_id,
@@ -140,9 +146,13 @@ def ingest_batch(payload: dict[str, Any]) -> dict[str, int]:
                 "price_cents": raw.get("price_cents"),
                 "image_urls": urls[:5],
                 "favorites": raw.get("favorites"),
+                "in_carts": raw.get("in_carts"),
+                "bought_last_24h": raw.get("bought_last_24h"),
                 "num_reviews": raw.get("num_reviews"),
                 "tags": raw.get("tags") or [],
                 "description": raw.get("description") or "",
+                "flaw_score": flaw_score,
+                "flaw_flags": flaw_flags,
                 "primary_image_hash": img_hash,
                 "is_benchmark": listing_id in top5_ids,
                 "status": "new",

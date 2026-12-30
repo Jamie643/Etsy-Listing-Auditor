@@ -12,6 +12,8 @@ from pydantic import BaseModel
 from apify_client import ApifyClient
 
 from app.config import settings
+from app.core.quota import QuotaExceeded, check_and_increment
+from app.db.client import get_db
 
 log = logging.getLogger(__name__)
 
@@ -37,6 +39,7 @@ class EtsyListing(BaseModel):
     favorites: int | None = None
     in_carts: int | None = None
     bought_last_24h: int | None = None
+    flaw_score: int = 0
 
 
 def _client() -> ApifyClient:
@@ -58,6 +61,7 @@ def discover_shops(niche: str, max_listings: int = 100) -> list[EtsyShop]:
     }
 
     log.info("Discovering shops for niche: %s", niche)
+    check_and_increment(get_db(), "apify")
     run = client.actor(DISCOVERY_ACTOR).call(run_input=run_input)
     if not run or not run.get("defaultDatasetId"):
         log.error("Discovery run failed for niche: %s", niche)
@@ -96,6 +100,7 @@ def enrich_shop(shop: EtsyShop, max_listings: int = 200) -> EtsyShop:
     }
 
     try:
+        check_and_increment(get_db(), "apify")
         run = client.actor(ENRICH_ACTOR).call(run_input=run_input)
         if not run or not run.get("defaultDatasetId"):
             log.warning("Enrich failed for %s", shop.shop_name)
@@ -106,6 +111,8 @@ def enrich_shop(shop: EtsyShop, max_listings: int = 200) -> EtsyShop:
             profile = items[0]
             shop.total_sales = profile.get("soldCount") or profile.get("totalSales")
             shop.listing_count = profile.get("numberOfListings") or profile.get("listingCount")
+    except QuotaExceeded:
+        raise
     except Exception as e:
         log.warning("Enrich error for %s: %s", shop.shop_name, e)
 
@@ -123,10 +130,13 @@ def fetch_listings_for_shop(shop: EtsyShop, max_listings: int = 200) -> list[Ets
 
     log.info("Fetching listings for %s", shop.shop_name)
     try:
+        check_and_increment(get_db(), "apify")
         run = client.actor(ENRICH_ACTOR).call(run_input=run_input)
         if not run or not run.get("defaultDatasetId"):
             log.error("Listings fetch failed for %s", shop.shop_name)
             return []
+    except QuotaExceeded:
+        raise
     except Exception as e:
         log.error("Listings fetch error for %s: %s", shop.shop_name, e)
         return []
@@ -134,6 +144,10 @@ def fetch_listings_for_shop(shop: EtsyShop, max_listings: int = 200) -> list[Ets
     items = list(client.dataset(run["defaultDatasetId"]).iterate_items())
     log.info("Got %d listings for %s", len(items), shop.shop_name)
 
+    return _parse_listing_items(items, shop_name=shop.shop_name)
+
+
+def _parse_listing_items(items: list[dict], shop_name: str) -> list[EtsyListing]:
     listings: list[EtsyListing] = []
     for item in items:
         title = item.get("title") or item.get("listingTitle") or ""
@@ -146,7 +160,7 @@ def fetch_listings_for_shop(shop: EtsyShop, max_listings: int = 200) -> list[Ets
         image_urls = [u for u in images if isinstance(u, str)][:5]
 
         listings.append(EtsyListing(
-            shop_name=shop.shop_name,
+            shop_name=shop_name,
             listing_id=str(item.get("listingId") or item.get("id") or ""),
             listing_url=item.get("url") or item.get("listingUrl") or "",
             title=title,
@@ -158,3 +172,16 @@ def fetch_listings_for_shop(shop: EtsyShop, max_listings: int = 200) -> list[Ets
         ))
 
     return listings
+
+
+def search_listings(query: str, max_items: int = 48) -> list[EtsyListing]:
+    """Search Etsy listings by keyword using the discovery actor."""
+    client = _client()
+    run_input = {"queries": [query], "maxItems": max_items}
+    check_and_increment(get_db(), "apify")
+    run = client.actor(DISCOVERY_ACTOR).call(run_input=run_input)
+    if not run or not run.get("defaultDatasetId"):
+        log.error("Listing search failed for query: %s", query)
+        return []
+    items = list(client.dataset(run["defaultDatasetId"]).iterate_items())
+    return _parse_listing_items(items, shop_name="")

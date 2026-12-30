@@ -20,6 +20,8 @@ from aiogram import Bot
 from app.config import settings
 from app.db.client import get_db
 from app.core.gemini_audit import generate_audit, ListingInput
+from app.core.benchmark import find_benchmarks
+from app.core.lead_source import EtsyListing
 from app.core.prefilter import score_listing
 from app.core.quota import QuotaExceeded
 from app.core.slug import make_slug
@@ -130,7 +132,7 @@ async def run_daily_job(bot: Bot | None = None) -> dict:
     try:
         rows = (
             db.table("listings")
-            .select("id, shop_id, listing_id, listing_url, title, price_cents, image_urls, favorites, primary_image_hash, num_reviews, tags, description")
+            .select("id, shop_id, listing_id, listing_url, title, price_cents, image_urls, favorites, in_carts, bought_last_24h, primary_image_hash, num_reviews, tags, description")
             .eq("status", "new")
             .limit(settings.DAILY_CARD_TARGET)
             .execute()
@@ -161,16 +163,18 @@ async def run_daily_job(bot: Bot | None = None) -> dict:
             desc = listing.get("description") or ""
             flaw_score, flaw_flags = score_listing(title, tags, desc)
 
-            try:
-                db.table("listings").update({
-                    "flaw_score": flaw_score,
-                    "flaw_flags": flaw_flags,
-                }).eq("id", listing_uuid).execute()
-            except Exception:
-                pass
+            db.table("listings").update({
+                "flaw_score": flaw_score,
+                "flaw_flags": flaw_flags,
+            }).eq("id", listing_uuid).execute()
 
-            if flaw_score < 1:
-                log.info("Skipping %s: flaw_score=0 (clean title)", listing_uuid)
+            if flaw_score < 2 and (listing.get("favorites") or 0) < 5:
+                log.info(
+                    "Skipping %s: flaw_score=%d and favorites=%s",
+                    listing_uuid,
+                    flaw_score,
+                    listing.get("favorites"),
+                )
                 db.table("listings").update({"status": "skipped"}).eq("id", listing_uuid).execute()
                 continue
 
@@ -191,18 +195,40 @@ async def run_daily_job(bot: Bot | None = None) -> dict:
             bench_photo = bench_urls[0] if bench_urls else ""
             bench_id = bench.get("id") if bench else None
 
+            pick = EtsyListing(
+                shop_name=shop_name,
+                listing_id=str(listing.get("listing_id") or ""),
+                listing_url=listing.get("listing_url") or "",
+                title=title,
+                price_cents=listing.get("price_cents"),
+                image_urls=image_urls,
+                favorites=listing.get("favorites"),
+                in_carts=listing.get("in_carts"),
+                bought_last_24h=listing.get("bought_last_24h"),
+                flaw_score=flaw_score,
+            )
+            try:
+                benchmarks = await find_benchmarks(pick, listing_uuid, db)
+            except Exception as e:
+                log.warning("benchmark search failed: %s", e)
+                benchmarks = []
+
+            audit_input = ListingInput(
+                shop=shop_name,
+                title=title,
+                photo_urls=image_urls,
+                price=f"${listing['price_cents']/100:.2f}" if listing.get("price_cents") else "",
+                favorites=listing.get("favorites"),
+                in_carts=listing.get("in_carts"),
+                bought_last_24h=listing.get("bought_last_24h"),
+                benchmarks=benchmarks,
+                niche=niche or "",
+                benchmark_title=bench_title,
+                benchmark_photo_url=bench_photo,
+            )
             try:
                 audit, model_used = generate_audit(
-                    ListingInput(
-                        shop=shop_name,
-                        title=title,
-                        photo_urls=image_urls,
-                        price=f"${listing['price_cents']/100:.2f}" if listing.get("price_cents") else "",
-                        favorites=listing.get("favorites") or 0,
-                        niche=niche or "",
-                        benchmark_title=bench_title,
-                        benchmark_photo_url=bench_photo,
-                    ),
+                    audit_input,
                     sender="James Liberty",
                 )
             except QuotaExceeded as e:
@@ -218,16 +244,7 @@ async def run_daily_job(bot: Bot | None = None) -> dict:
                 log.info("Opener too similar for %s — retrying once", listing_uuid)
                 try:
                     audit, model_used = generate_audit(
-                        ListingInput(
-                            shop=shop_name,
-                            title=title,
-                            photo_urls=image_urls,
-                            price=f"${listing['price_cents']/100:.2f}" if listing.get("price_cents") else "",
-                            favorites=listing.get("favorites") or 0,
-                            niche=niche or "",
-                            benchmark_title=bench_title,
-                            benchmark_photo_url=bench_photo,
-                        ),
+                        audit_input,
                         sender="James Liberty",
                     )
                 except QuotaExceeded as e:
@@ -262,6 +279,7 @@ async def run_daily_job(bot: Bot | None = None) -> dict:
 
             db.table("listings").update({"status": "audited"}).eq("id", listing_uuid).execute()
             summary["audits_made"] += 1
+            log.info("Added %d same-product benchmarks for listing %s", len(benchmarks), listing_uuid)
             log.info("Audit made for %s / %s (flaw=%d %s)", shop_name, title[:50], flaw_score, flaw_flags)
 
     except Exception as e:

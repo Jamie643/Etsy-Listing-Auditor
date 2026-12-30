@@ -1,11 +1,8 @@
 """Daily quota tracking + hard caps, backed by Postgres `quota_usage`.
 
 Usage:
-    from app.core.quota import check_and_increment, QuotaExceeded
-
-    check_and_increment(db, "gemini_text", "audit")   # raises QuotaExceeded if at cap
-    check_and_increment(db, "gemini_image", "mockup")
-    check_and_increment(db, "apify", "discover")
+    check_and_increment(db, "apify")
+    check_and_increment(db, "gemini_text", "audit")
 """
 
 from __future__ import annotations
@@ -31,21 +28,22 @@ class QuotaExceeded(RuntimeError):
 # provider -> daily cap. Keep these in config so they're easy to tune.
 def _cap_for(provider: str) -> int:
     return {
+        "gemini": settings.GEMINI_DAILY_CAP,
         "gemini_text": settings.GEMINI_DAILY_CAP,
         "gemini_image": settings.MAX_DAILY_IMAGE_EDITS,
         "apify": settings.APIFY_DAILY_RUN_CAP,
     }.get(provider, 0)
 
 
-def check_and_increment(db, provider: str, kind: str) -> int:
-    """Increment today's counter for (provider, kind).
+def check_and_increment(db, provider: str, kind: str | None = None) -> None:
+    """Increment today's counter for the provider and optional kind.
 
-    Returns the new count. Raises QuotaExceeded *before* incrementing if the
-    cap is already reached, so a capped call never hits the model.
+    Raises QuotaExceeded before incrementing if the cap is already reached.
 
     Uses an upsert on (day, provider, kind) — safe under the single-user
     Phase 1 workload.
     """
+    kind = kind or ("run" if provider == "apify" else "audit")
     cap = _cap_for(provider)
     today = date.today().isoformat()
 
@@ -72,4 +70,3 @@ def check_and_increment(db, provider: str, kind: str) -> int:
     ).execute()
 
     log.debug("quota %s/%s -> %d/%d", provider, kind, new_count, cap)
-    return new_count

@@ -29,6 +29,8 @@ create table if not exists listings (
   favorites       int,
   in_carts        int,
   bought_last_24h int,
+  flaw_score      int not null default 0,
+  flaw_flags      jsonb not null default '[]',
   status          text not null default 'new'
                   check (status in ('new','audited','sent','skipped')),
   created_at      timestamptz not null default now(),
@@ -37,6 +39,23 @@ create table if not exists listings (
 
 create index if not exists listings_status_idx on listings(status);
 create index if not exists listings_shop_idx   on listings(shop_id);
+
+create table if not exists listing_benchmarks (
+  id                        uuid primary key default gen_random_uuid(),
+  listing_id                uuid not null references listings(id) on delete cascade,
+  benchmark_title           text not null,
+  benchmark_url             text,
+  benchmark_shop            text,
+  benchmark_price_cents     int,
+  benchmark_favorites       int,
+  benchmark_in_carts        int,
+  benchmark_bought_last_24h int,
+  benchmark_score           numeric,
+  created_at                timestamptz not null default now()
+);
+create index if not exists listing_benchmarks_listing_idx
+  on listing_benchmarks (listing_id);
+alter table listing_benchmarks enable row level security;
 
 -- Gemini output, one per listing.
 create table if not exists audits (

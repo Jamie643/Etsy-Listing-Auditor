@@ -34,7 +34,7 @@ class Settings:
     MAX_DAILY_IMAGE_EDITS: int = 5
     APIFY_DAILY_RUN_CAP: int = 60
     MAX_PHOTOS_PER_AUDIT: int = 2
-    MAX_OUTPUT_TOKENS: int = 950
+    MAX_OUTPUT_TOKENS: int = 2048
 
     # Opener dedupe threshold (Jaccard on token sets).
     OPENER_JACCARD_THRESHOLD: float = 0.55
