@@ -7,6 +7,7 @@ Card states:
   link_sent        -> (buttons removed, listings.status='sent')
 """
 
+import asyncio
 import logging
 
 from aiogram import Router, F
@@ -227,8 +228,17 @@ async def cb_link_sent(callback: CallbackQuery):
 
     db = get_db()
     try:
-        db.table("sends").insert({"listing_id": listing_uuid, "sent_kind": "link_sent"}).execute()
-        db.table("listings").update({"status": "sent"}).eq("id", listing_uuid).execute()
+        await asyncio.to_thread(
+            lambda: db.table("sends").upsert(
+                {"listing_id": listing_uuid}, on_conflict="listing_id"
+            ).execute()
+        )
+        await asyncio.to_thread(
+            lambda: db.table("listings")
+            .update({"status": "sent"})
+            .eq("id", listing_uuid)
+            .execute()
+        )
         try:
             await callback.message.edit_reply_markup(reply_markup=None)
         except Exception:
