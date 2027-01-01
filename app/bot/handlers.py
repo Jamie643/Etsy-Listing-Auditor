@@ -4,7 +4,7 @@ Card states:
   new              -> [✅ Opener Sent] [⏭️ Skip]
   opener_sent      -> [🎨 Generate Mockup] [🔗 Link Sent]
   mockup_generated -> [🔄 Regenerate] [🔗 Link Sent]
-  link_sent        -> (buttons removed, listings.status='sent')
+  link_sent        -> [🌱 Genuine Reply]
 """
 
 import asyncio
@@ -51,6 +51,14 @@ def _post_mockup_keyboard(listing_uuid: str) -> InlineKeyboardMarkup:
         [
             InlineKeyboardButton(text="🔄 Regenerate", callback_data=f"mockup:{listing_uuid}"),
             InlineKeyboardButton(text="🔗 Link Sent", callback_data=f"link_sent:{listing_uuid}"),
+        ],
+    ])
+
+
+def _genuine_reply_keyboard(listing_uuid: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="🌱 Genuine Reply", callback_data=f"genuine:{listing_uuid}"),
         ],
     ])
 
@@ -239,11 +247,33 @@ async def cb_link_sent(callback: CallbackQuery):
             .eq("id", listing_uuid)
             .execute()
         )
-        try:
-            await callback.message.edit_reply_markup(reply_markup=None)
-        except Exception:
-            pass
+        await callback.message.edit_reply_markup(
+            reply_markup=_genuine_reply_keyboard(listing_uuid)
+        )
         await callback.message.answer("✅ Marked as sent.")
     except Exception as e:
         log.exception("link_sent failed")
         await callback.message.answer(f"⚠️ Could not log link: {e}")
+
+
+@router.callback_query(F.data.startswith("genuine:"))
+async def cb_genuine(callback: CallbackQuery):
+    if not _is_authorized(callback.from_user.id):
+        await callback.answer("Not authorized.", show_alert=True)
+        return
+
+    listing_uuid = callback.data.split(":", 1)[1]
+    await callback.answer("🌱 Logged as genuine reply")
+
+    db = get_db()
+    try:
+        await asyncio.to_thread(
+            lambda: db.table("sends")
+            .update({"reply_type": "genuine"})
+            .eq("listing_id", listing_uuid)
+            .execute()
+        )
+        await callback.message.edit_reply_markup(reply_markup=None)
+    except Exception as e:
+        log.exception("genuine reply logging failed")
+        await callback.message.answer(f"⚠️ Could not log genuine reply: {e}")
