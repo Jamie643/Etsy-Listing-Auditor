@@ -23,11 +23,12 @@ def _safe_image_url(value: object) -> str:
     return value.strip()
 
 
-def _slug_for(title: str, listing_uuid: str) -> str:
+def _slug_for(shop_name: str, title: str, listing_uuid: str) -> str:
+    shop_part = re.sub(r"[^a-z0-9]+", "-", shop_name.lower()).strip("-")
     words = re.findall(r"[a-z0-9]+", title.lower())[:4]
     title_part = "-".join(words) or "listing"
     short_hash = hashlib.sha256(listing_uuid.encode("utf-8")).hexdigest()[:8]
-    return f"{title_part}-{short_hash}"
+    return f"shop-{shop_part}-{title_part}-{short_hash}"
 
 
 def _photo(url: str, alt: str) -> str:
@@ -167,7 +168,7 @@ def build_audit_page(listing_uuid: str, page_slug: str | None = None) -> str:
 
     shop_result = (
         db.table("shops")
-        .select("shop_name")
+        .select("id, shop_name")
         .eq("id", listing["shop_id"])
         .limit(1)
         .execute()
@@ -196,7 +197,8 @@ def build_audit_page(listing_uuid: str, page_slug: str | None = None) -> str:
     )
     page = existing_page.data[0] if existing_page.data else {}
     title = listing.get("title") or "Untitled listing"
-    slug = page_slug or page.get("slug") or _slug_for(title, listing_uuid)
+    shop_name = str(shop.get("shop_name") or "").strip() or str(shop["id"])
+    slug = page_slug or page.get("slug") or _slug_for(shop_name, title, listing_uuid)
     page_html = _render_audit_html(listing, shop, audit, page)
     db.table("audit_pages").upsert(
         {
