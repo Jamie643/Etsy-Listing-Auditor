@@ -14,6 +14,7 @@ from app.db.client import get_db
 from app.core.daily_job import run_daily_job
 from app.core.push import push_daily_cards
 from app.core.ingest import ingest_batch
+from app.core.audit_page import build_audit_page
 from app.web.audit_page import audit_page as serve_legacy_audit_page
 from app.web.audit_page import router as audit_page_router
 
@@ -29,19 +30,66 @@ dp.include_router(bot_router)
 
 @app.get("/a/{slug}", response_class=HTMLResponse)
 async def serve_audit_page(request: Request, slug: str):
-    result = await asyncio.to_thread(
-        lambda: (
-            get_db()
-            .table("audit_pages")
-            .select("html")
-            .eq("slug", slug)
-            .limit(1)
-            .execute()
+    try:
+        result = await asyncio.to_thread(
+            lambda: (
+                get_db()
+                .table("audit_pages")
+                .select("*")
+                .eq("slug", slug)
+                .limit(1)
+                .execute()
+            )
         )
-    )
-    if result.data:
-        return HTMLResponse(content=result.data[0]["html"])
-    return await serve_legacy_audit_page(request, slug)
+    except Exception as e:
+        log.exception("Audit page lookup failed for %s", slug)
+        raise HTTPException(
+            status_code=503,
+            detail="Audit page is temporarily unavailable",
+        ) from e
+
+    if not result.data:
+        try:
+            return await serve_legacy_audit_page(request, slug)
+        except HTTPException as e:
+            if e.status_code == 404:
+                raise
+            log.exception("Legacy audit page lookup failed for %s", slug)
+            raise HTTPException(
+                status_code=503,
+                detail="Audit page is temporarily unavailable",
+            ) from e
+        except Exception as e:
+            log.exception("Legacy audit page rendering failed for %s", slug)
+            raise HTTPException(
+                status_code=503,
+                detail="Audit page is temporarily unavailable",
+            ) from e
+
+    page = result.data[0]
+    saved_html = page.get("html")
+    listing_uuid = page.get("listing_id")
+    if listing_uuid:
+        try:
+            await asyncio.to_thread(build_audit_page, str(listing_uuid), slug)
+            refreshed = await asyncio.to_thread(
+                lambda: (
+                    get_db()
+                    .table("audit_pages")
+                    .select("html")
+                    .eq("slug", slug)
+                    .limit(1)
+                    .execute()
+                )
+            )
+            if refreshed.data and isinstance(refreshed.data[0].get("html"), str):
+                return HTMLResponse(content=refreshed.data[0]["html"])
+        except Exception:
+            log.exception("Audit page refresh failed for %s", slug)
+
+    if isinstance(saved_html, str) and saved_html.strip():
+        return HTMLResponse(content=saved_html)
+    raise HTTPException(status_code=503, detail="Audit page content is unavailable")
 
 
 @app.get("/")

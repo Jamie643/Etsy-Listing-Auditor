@@ -14,13 +14,13 @@ from app.db.client import get_db
 log = logging.getLogger(__name__)
 
 
-def _safe_image_url(value: str | None) -> str:
-    if not value:
+def _safe_image_url(value: object) -> str:
+    if not isinstance(value, str) or not value.strip():
         return ""
-    parsed = urlparse(value)
+    parsed = urlparse(value.strip())
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         return ""
-    return value
+    return value.strip()
 
 
 def _slug_for(title: str, listing_uuid: str) -> str:
@@ -30,13 +30,128 @@ def _slug_for(title: str, listing_uuid: str) -> str:
     return f"{title_part}-{short_hash}"
 
 
-def _photo(url: str, alt: str, fallback: str) -> str:
+def _photo(url: str, alt: str) -> str:
     if url:
         return f'<img src="{html.escape(url, quote=True)}" alt="{html.escape(alt, quote=True)}">'
-    return f'<div class="photo-placeholder">{html.escape(fallback)}</div>'
+    return (
+        '<div class="photo-placeholder">'
+        '<span>Original listing photo unavailable</span></div>'
+    )
 
 
-def build_audit_page(listing_uuid: str) -> str:
+def _render_audit_html(
+    listing: dict,
+    shop: dict,
+    audit: dict,
+    page: dict | None = None,
+) -> str:
+    title = str(listing.get("title") or "Untitled listing")
+    image_urls = listing.get("image_urls")
+    before_url = _safe_image_url(image_urls[0]) if isinstance(image_urls, list) and image_urls else ""
+
+    after_url = _safe_image_url(audit.get("after_image_url"))
+    if not after_url and page:
+        after_url = _safe_image_url(page.get("after_image_url"))
+
+    blueprint = (
+        (page or {}).get("thumbnail_layout_blueprint")
+        or audit.get("thumbnail_layout_blueprint")
+        or audit.get("mockup_text_spec")
+        or audit.get("fix1_new_photo")
+        or audit.get("fix2_new_photo")
+        or "Reshoot the product in soft natural light against a clean background."
+    )
+    after_title = audit.get("fix1_new_title") or title
+
+    fixes = []
+    for number in (1, 2):
+        fix_name = audit.get(f"fix{number}_name") or f"Fix {number}"
+        details = [
+            audit.get(f"fix{number}_problem"),
+            audit.get(f"fix{number}_new_title"),
+            audit.get(f"fix{number}_new_photo"),
+            audit.get(f"fix{number}_new_opening"),
+        ]
+        detail_html = "".join(
+            f"<li>{html.escape(str(detail))}</li>"
+            for detail in details
+            if detail
+        )
+        fixes.append(
+            f"<section><h3>{html.escape(str(fix_name))}</h3>"
+            f"<ul>{detail_html}</ul></section>"
+        )
+
+    diagnosis = audit.get("diagnosis")
+    what_they_did_right = (
+        audit.get("what_they_did_right")
+        or audit.get("what_they_did_well")
+        or audit.get("strengths")
+    )
+    shop_name = shop.get("shop_name") or "Etsy shop"
+
+    after_section = (
+        f'<img src="{html.escape(after_url, quote=True)}" '
+        f'alt="{html.escape(str(after_title), quote=True)}">'
+        f"<p>{html.escape(str(after_title))}</p>"
+        if after_url
+        else (
+            '<div class="blueprint">'
+            "<h3>Picture idea (layout blueprint)</h3>"
+            f"<p>{html.escape(str(blueprint))}</p>"
+            "</div>"
+        )
+    )
+
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Listing audit — {html.escape(title)}</title>
+  <style>
+    body {{ margin: 0; background: #f5f3ef; color: #24211f; font: 16px/1.5 system-ui, sans-serif; }}
+    main {{ max-width: 760px; margin: 0 auto; padding: 32px 20px; }}
+    .card {{ background: white; border-radius: 14px; padding: 22px; margin: 18px 0; }}
+    .comparison {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }}
+    img {{ width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; }}
+    .photo-placeholder, .blueprint {{ min-height: 180px; padding: 20px; box-sizing: border-box; border-radius: 10px; background: #eee9e2; }}
+    .photo-placeholder {{ display: grid; place-items: center; text-align: center; }}
+    .blueprint {{ display: flex; flex-direction: column; justify-content: center; }}
+    .blueprint h3 {{ margin-top: 0; }}
+    .cta {{ background: #193b2e; color: white; text-align: center; font-size: 1.15rem; font-weight: 700; }}
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <p>{html.escape(str(shop_name))}</p>
+      <h1>Listing before &amp; after</h1>
+      {f'<section class="card"><h2>Diagnosis</h2><p>{html.escape(str(diagnosis))}</p></section>' if diagnosis else ""}
+      {f'<section class="card"><h2>What they did right</h2><p>{html.escape(str(what_they_did_right))}</p></section>' if what_they_did_right else ""}
+    </header>
+    <div class="comparison">
+      <section class="card">
+        <h2>Before</h2>
+        {_photo(before_url, title)}
+        <p>{html.escape(title)}</p>
+      </section>
+      <section class="card">
+        <h2>After</h2>
+        {after_section}
+      </section>
+    </div>
+    <div class="card">
+      <h2>Two fixes to improve this listing</h2>
+      {''.join(fixes)}
+    </div>
+    <div class="card cta">Want me to do this for your top 5 listings? $49</div>
+  </main>
+</body>
+</html>"""
+
+
+def build_audit_page(listing_uuid: str, page_slug: str | None = None) -> str:
     db = get_db()
 
     listing_result = (
@@ -72,82 +187,29 @@ def build_audit_page(listing_uuid: str) -> str:
         raise ValueError(f"Audit for listing {listing_uuid} was not found")
     audit = audit_result.data[0]
 
+    existing_page = (
+        db.table("audit_pages")
+        .select("*")
+        .eq("listing_id", listing_uuid)
+        .limit(1)
+        .execute()
+    )
+    page = existing_page.data[0] if existing_page.data else {}
     title = listing.get("title") or "Untitled listing"
-    fixes = []
-    for number in (1, 2):
-        fix_name = audit.get(f"fix{number}_name") or f"Fix {number}"
-        details = [
-            audit.get(f"fix{number}_problem"),
-            audit.get(f"fix{number}_new_title"),
-            audit.get(f"fix{number}_new_photo"),
-            audit.get(f"fix{number}_new_opening"),
-        ]
-        detail_html = "".join(
-            f"<li>{html.escape(str(detail))}</li>"
-            for detail in details
-            if detail
-        )
-        fixes.append(
-            f"<section><h3>{html.escape(str(fix_name))}</h3>"
-            f"<ul>{detail_html}</ul></section>"
-        )
-
-    image_urls = listing.get("image_urls") or []
-    before_url = _safe_image_url(image_urls[0]) if image_urls else ""
-    after_url = _safe_image_url(audit.get("after_image_url"))
-    if not after_url:
-        after_url = _safe_image_url(audit.get("fix1_new_photo"))
-    after_fallback = audit.get("fix1_new_photo") or "Suggested photo improvements"
-    after_title = audit.get("fix1_new_title") or title
-    shop_name = shop.get("shop_name") or "Etsy shop"
-
-    page_html = f"""<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Listing audit — {html.escape(title)}</title>
-  <style>
-    body {{ margin: 0; background: #f5f3ef; color: #24211f; font: 16px/1.5 system-ui, sans-serif; }}
-    main {{ max-width: 760px; margin: 0 auto; padding: 32px 20px; }}
-    .card {{ background: white; border-radius: 14px; padding: 22px; margin: 18px 0; }}
-    .comparison {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }}
-    img, .photo-placeholder {{ width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 10px; }}
-    .photo-placeholder {{ display: grid; place-items: center; padding: 12px; box-sizing: border-box; background: #eee9e2; text-align: center; }}
-    .cta {{ background: #193b2e; color: white; text-align: center; font-size: 1.15rem; font-weight: 700; }}
-  </style>
-</head>
-<body>
-  <main>
-    <header><p>{html.escape(shop_name)}</p><h1>Listing before &amp; after</h1></header>
-    <div class="comparison">
-      <section class="card">
-        <h2>Before</h2>
-        {_photo(before_url, title, "Original listing photo unavailable")}
-        <p>{html.escape(title)}</p>
-      </section>
-      <section class="card">
-        <h2>After</h2>
-        {_photo(after_url, after_title, str(after_fallback))}
-        <p>{html.escape(str(after_title))}</p>
-      </section>
-    </div>
-    <div class="card">
-      <h2>Two fixes to improve this listing</h2>
-      {''.join(fixes)}
-    </div>
-    <div class="card cta">Want me to do this for your top 5 listings? $49</div>
-  </main>
-</body>
-</html>"""
-
-    slug = _slug_for(title, listing_uuid)
+    slug = page_slug or page.get("slug") or _slug_for(title, listing_uuid)
+    page_html = _render_audit_html(listing, shop, audit, page)
     db.table("audit_pages").upsert(
         {
             "slug": slug,
             "listing_id": listing_uuid,
             "html": page_html,
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": page.get("created_at") or datetime.now(timezone.utc).isoformat(),
+            "after_image_url": page.get("after_image_url") or audit.get("after_image_url"),
+            "thumbnail_layout_blueprint": (
+                page.get("thumbnail_layout_blueprint")
+                or audit.get("thumbnail_layout_blueprint")
+                or audit.get("mockup_text_spec")
+            ),
         },
         on_conflict="slug",
     ).execute()

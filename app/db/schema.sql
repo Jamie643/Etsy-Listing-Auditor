@@ -102,10 +102,23 @@ create table if not exists jobs (
   error        text
 );
 
+-- Persisted, self-contained before-and-after pages.
+create table if not exists audit_pages (
+  slug                       text primary key,
+  listing_id                 uuid not null references listings(id) on delete cascade,
+  html                       text not null,
+  created_at                 timestamptz not null default now(),
+  after_image_url            text,
+  thumbnail_layout_blueprint text
+);
+alter table audit_pages add column if not exists after_image_url text;
+alter table audit_pages add column if not exists thumbnail_layout_blueprint text;
+
 -- RLS: locked down. Service role bypasses.
 alter table shops    enable row level security;
 alter table listings enable row level security;
 alter table audits   enable row level security;
 alter table sends    enable row level security;
 alter table jobs     enable row level security;
+alter table audit_pages enable row level security;
 -- (no policies = anon key sees nothing)
