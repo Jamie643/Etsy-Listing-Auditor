@@ -102,6 +102,14 @@ def health():
     return {"ok": True}
 
 
+@app.post("/internal/build-page/{listing_uuid}")
+async def trigger_build_page(listing_uuid: str):
+    from app.core.audit_page import build_audit_page
+
+    url = await asyncio.to_thread(build_audit_page, listing_uuid)
+    return {"ok": True, "url": url}
+
+
 @app.get("/whoami")
 def whoami():
     return {
