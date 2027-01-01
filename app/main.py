@@ -1,28 +1,47 @@
 """FastAPI entrypoint. Webhook + internal job trigger."""
 
-from app.web.audit_page import router as audit_page_router
-
+import asyncio
 import logging
 
 from fastapi import FastAPI, Request, HTTPException
+from fastapi.responses import HTMLResponse
 from aiogram import Bot, Dispatcher
 from aiogram.types import Update
 
 from app.config import settings
 from app.bot.handlers import router as bot_router
+from app.db.client import get_db
 from app.core.daily_job import run_daily_job
 from app.core.push import push_daily_cards
 from app.core.ingest import ingest_batch
+from app.web.audit_page import audit_page as serve_legacy_audit_page
+from app.web.audit_page import router as audit_page_router
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger(__name__)
 
 app = FastAPI(title="Etsy Listing Auditor")
-app.include_router(audit_page_router)
 
 bot = Bot(token=settings.TELEGRAM_BOT_TOKEN)
 dp = Dispatcher()
 dp.include_router(bot_router)
+
+
+@app.get("/a/{slug}", response_class=HTMLResponse)
+async def serve_audit_page(request: Request, slug: str):
+    result = await asyncio.to_thread(
+        lambda: (
+            get_db()
+            .table("audit_pages")
+            .select("html")
+            .eq("slug", slug)
+            .limit(1)
+            .execute()
+        )
+    )
+    if result.data:
+        return HTMLResponse(content=result.data[0]["html"])
+    return await serve_legacy_audit_page(request, slug)
 
 
 @app.get("/")
@@ -104,3 +123,6 @@ async def telegram_webhook(request: Request):
     except Exception as e:
         log.exception("webhook failed")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+app.include_router(audit_page_router)

@@ -1,10 +1,8 @@
 """Telegram bot handlers — Phase 1 single-user, 3-callback card state machine.
 
 Card states:
-  new              -> [✅ Opener Sent] [⏭️ Skip]
-  opener_sent      -> [🎨 Generate Mockup] [🔗 Link Sent]
-  mockup_generated -> [🔄 Regenerate] [🔗 Link Sent]
-  link_sent        -> [🌱 Genuine Reply]
+  new              -> [✅ Mark Sent] [⏭️ Skip]
+  sent             -> [🌱 Genuine Reply — Build Page]
 """
 
 import asyncio
@@ -28,10 +26,10 @@ def _is_authorized(user_id: int) -> bool:
 
 # ---------- keyboards ----------
 
-def _opener_keyboard(listing_uuid: str) -> InlineKeyboardMarkup:
+def _mark_sent_keyboard(listing_uuid: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(text="✅ Opener Sent", callback_data=f"opener_sent:{listing_uuid}"),
+            InlineKeyboardButton(text="✅ Mark Sent", callback_data=f"mark_sent:{listing_uuid}"),
             InlineKeyboardButton(text="⏭️ Skip", callback_data=f"skip:{listing_uuid}"),
         ],
     ])
@@ -41,7 +39,7 @@ def _post_opener_keyboard(listing_uuid: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
             InlineKeyboardButton(text="🎨 Generate Mockup", callback_data=f"mockup:{listing_uuid}"),
-            InlineKeyboardButton(text="🔗 Link Sent", callback_data=f"link_sent:{listing_uuid}"),
+            InlineKeyboardButton(text="✅ Mark Sent", callback_data=f"mark_sent:{listing_uuid}"),
         ],
     ])
 
@@ -50,7 +48,7 @@ def _post_mockup_keyboard(listing_uuid: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
             InlineKeyboardButton(text="🔄 Regenerate", callback_data=f"mockup:{listing_uuid}"),
-            InlineKeyboardButton(text="🔗 Link Sent", callback_data=f"link_sent:{listing_uuid}"),
+            InlineKeyboardButton(text="✅ Mark Sent", callback_data=f"mark_sent:{listing_uuid}"),
         ],
     ])
 
@@ -58,7 +56,10 @@ def _post_mockup_keyboard(listing_uuid: str) -> InlineKeyboardMarkup:
 def _genuine_reply_keyboard(listing_uuid: str) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(text="🌱 Genuine Reply", callback_data=f"genuine:{listing_uuid}"),
+            InlineKeyboardButton(
+                text="🌱 Genuine Reply — Build Page",
+                callback_data=f"genuine:{listing_uuid}",
+            ),
         ],
     ])
 
@@ -225,20 +226,22 @@ async def cb_mockup(callback: CallbackQuery):
         pass
 
 
+@router.callback_query(F.data.startswith("mark_sent:"))
 @router.callback_query(F.data.startswith("link_sent:"))
-async def cb_link_sent(callback: CallbackQuery):
+async def cb_mark_sent(callback: CallbackQuery):
     if not _is_authorized(callback.from_user.id):
         await callback.answer("Not authorized.", show_alert=True)
         return
 
     listing_uuid = callback.data.split(":", 1)[1]
-    await callback.answer("🔗 Link logged")
+    await callback.answer("✅ Marked sent")
 
     db = get_db()
     try:
         await asyncio.to_thread(
             lambda: db.table("sends").upsert(
-                {"listing_id": listing_uuid}, on_conflict="listing_id"
+                {"listing_id": listing_uuid, "reply_type": "sent"},
+                on_conflict="listing_id",
             ).execute()
         )
         await asyncio.to_thread(
@@ -252,8 +255,8 @@ async def cb_link_sent(callback: CallbackQuery):
         )
         await callback.message.answer("✅ Marked as sent.")
     except Exception as e:
-        log.exception("link_sent failed")
-        await callback.message.answer(f"⚠️ Could not log link: {e}")
+        log.exception("mark_sent failed")
+        await callback.message.answer(f"⚠️ Could not mark as sent: {e}")
 
 
 @router.callback_query(F.data.startswith("genuine:"))
@@ -263,7 +266,7 @@ async def cb_genuine(callback: CallbackQuery):
         return
 
     listing_uuid = callback.data.split(":", 1)[1]
-    await callback.answer("🌱 Logged as genuine reply")
+    await callback.answer("Building page...")
 
     db = get_db()
     try:
@@ -273,7 +276,14 @@ async def cb_genuine(callback: CallbackQuery):
             .eq("listing_id", listing_uuid)
             .execute()
         )
+        from app.core.audit_page import build_audit_page
+
+        page_url = await asyncio.to_thread(build_audit_page, listing_uuid)
+        await callback.bot.send_message(
+            chat_id=settings.TELEGRAM_USER_ID,
+            text=page_url,
+        )
         await callback.message.edit_reply_markup(reply_markup=None)
     except Exception as e:
         log.exception("genuine reply logging failed")
-        await callback.message.answer(f"⚠️ Could not log genuine reply: {e}")
+        await callback.message.answer(f"⚠️ Could not build the audit page: {e}")

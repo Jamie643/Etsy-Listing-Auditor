@@ -4,7 +4,7 @@ Changes vs. Phase 1:
 - Only push listings with status='audited' AND pushed_at IS NULL.
 - Cap at settings.DAILY_CARD_TARGET per run (was unlimited).
 - Set pushed_at=NOW() after a successful send so a re-run doesn't re-push.
-- Card now carries the [✅ Opener Sent] [⏭️ Skip] buttons (from handlers).
+- Card carries [✅ Mark Sent] [⏭️ Skip] buttons (from handlers).
 """
 
 import logging
@@ -15,7 +15,7 @@ from aiogram import Bot
 from app.config import settings
 from app.db.client import get_db
 from app.bot.cards import format_card
-from app.bot.handlers import _opener_keyboard
+from app.bot.handlers import _mark_sent_keyboard
 
 log = logging.getLogger(__name__)
 
@@ -65,7 +65,7 @@ async def push_daily_cards(bot: Bot) -> int:
             await bot.send_message(
                 chat_id=settings.TELEGRAM_USER_ID,
                 text=card_text,
-                reply_markup=_opener_keyboard(listing_uuid),
+                reply_markup=_mark_sent_keyboard(listing_uuid),
             )
 
             # Mark pushed so a re-run doesn't re-send the same card.

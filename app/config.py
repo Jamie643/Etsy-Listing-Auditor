@@ -54,5 +54,7 @@ class Settings:
     # Optional public info for the /a/<slug> page
     GUMROAD_URL: str | None = os.environ.get("GUMROAD_URL")
     YOUR_IG_HANDLE: str | None = os.environ.get("YOUR_IG_HANDLE")
-    PUBLIC_BASE_URL: str = os.environ.get("PUBLIC_BASE_URL", "https://etsy-listing-auditor.onrender.com")
+    PUBLIC_BASE_URL: str = os.environ.get(
+        "PUBLIC_BASE_URL", "https://your-render-url.onrender.com"
+    )
 settings = Settings()
